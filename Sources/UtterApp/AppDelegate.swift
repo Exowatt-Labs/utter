@@ -81,7 +81,9 @@ enum Headless {
                 }
             }
         }
-        dispatchMain()
+        // Not dispatchMain(): that retires the main thread, so main-queue
+        // blocks would run elsewhere and timers would never fire.
+        while true { RunLoop.main.run() }
     }
 
     @MainActor private static var signalSources: [DispatchSourceSignal] = []
