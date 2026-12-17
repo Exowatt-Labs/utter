@@ -4,6 +4,21 @@ import PackageDescription
 // The app's SwiftPM product is `UtterApp`, not `Utter`: macOS volumes are case-insensitive by
 // default, so binaries named `Utter` and `utter` would overwrite each other in .build.
 // Utter.app ships it as Contents/MacOS/UtterApp (CFBundleExecutable); the display name stays Utter.
+
+// whisper.cpp + ggml, vendored in Sources/CWhisper (see its README): CPU, BLAS (Accelerate) and Metal
+// backends, Metal kernels embedded as source, so plain `swift build` works without CMake or Xcode.
+// The defines mirror whisper.cpp's CMake build for this configuration.
+let whisperHeaderPaths = ["ggml/src", "ggml/src/ggml-cpu", "whisper"]
+let whisperDefines: [(String, String?)] = [
+    ("GGML_USE_CPU", nil), ("GGML_USE_METAL", nil), ("GGML_USE_BLAS", nil), ("GGML_METAL_EMBED_LIBRARY", nil),
+    ("GGML_USE_ACCELERATE", nil), ("GGML_BLAS_USE_ACCELERATE", nil), ("ACCELERATE_NEW_LAPACK", nil),
+    ("ACCELERATE_LAPACK_ILP64", nil), ("GGML_USE_LLAMAFILE", nil), ("GGML_SCHED_MAX_COPIES", "4"),
+    ("_XOPEN_SOURCE", "600"), ("_DARWIN_C_SOURCE", nil), ("NDEBUG", nil), ("WHISPER_VERSION", "\"1.9.6\""),
+]
+// -O3 in debug builds too (decoding at -O0 is far too slow to use); ggml's Objective-C does manual
+// retain/release, so no ARC; -w because upstream warnings are not ours to fix.
+let whisperFlags = ["-O3", "-fno-objc-arc", "-w"]
+
 let package = Package(
     name: "Utter",
     platforms: [.macOS(.v14)],
@@ -20,8 +35,21 @@ let package = Package(
     ],
     targets: [
         .target(
+            name: "CWhisper",
+            exclude: ["LICENSE", "README.md", "vendor.py"],
+            cSettings: whisperHeaderPaths.map { .headerSearchPath($0) }
+                + whisperDefines.map { .define($0.0, to: $0.1) } + [.unsafeFlags(whisperFlags)],
+            cxxSettings: whisperHeaderPaths.map { .headerSearchPath($0) }
+                + whisperDefines.map { .define($0.0, to: $0.1) } + [.unsafeFlags(whisperFlags + ["-std=c++17"])],
+            linkerSettings: [
+                .linkedFramework("Accelerate"), .linkedFramework("Metal"), .linkedFramework("MetalKit"),
+                .linkedFramework("Foundation"),
+            ]
+        ),
+        .target(
             name: "UtterCore",
             dependencies: [
+                "CWhisper",
                 .product(name: "PostgresNIO", package: "postgres-nio"),
                 .product(name: "FluidAudio", package: "FluidAudio"),
             ],
