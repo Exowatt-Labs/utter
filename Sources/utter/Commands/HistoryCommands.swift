@@ -78,7 +78,7 @@ struct HistoryDelete: UtterCommand {
 
   func execute() async throws {
     let r = try await withService { try await $0.delete(id: id) }
-    try Out.emit(r, json: output.json) { "deleted \(r.id.uuidString.lowercased())" }
+    try Out.emit(r, json: output.json) { "deleted \(r.id.uuidString)" }
   }
 }
 

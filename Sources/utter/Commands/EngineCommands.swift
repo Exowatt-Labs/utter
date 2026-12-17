@@ -110,12 +110,12 @@ struct DBStatus: UtterCommand {
       var lines = ["\(s.database): \(s.reachable ? "ready" : "unreachable")"]
       if let e = s.error { lines.append(e) }
       if s.reachable {
-        var line = "\(s.rowCount ?? 0) transcripts, \(Fmt.bytes(s.databaseBytes ?? 0)), schema v\(s.schemaVersion ?? 0)"
+        var line = "\(Fmt.count(s.rowCount ?? 0, "transcript")), \(Fmt.bytes(s.databaseBytes ?? 0)), schema v\(s.schemaVersion ?? 0)"
         if let oldest = s.oldest, let newest = s.newest { line += ", \(Eastern.short(oldest)) to \(Eastern.short(newest))" }
         lines.append(line)
       }
       if !r.enabled { lines.append("history is off (history.enabled = false)") }
-      if s.spoolLines > 0 { lines.append("\(s.spoolLines) transcripts waiting in the spool") }
+      if s.spoolLines > 0 { lines.append("\(Fmt.count(s.spoolLines, "transcript")) waiting in the spool") }
       return lines.joined(separator: "\n")
     }
     if !s.reachable { throw ExitCode(CLIError(.databaseUnavailable, "").exitCode) }
@@ -130,7 +130,7 @@ struct DBPrune: UtterCommand {
   func execute() async throws {
     let r = try await withService { try await $0.prune() }
     try Out.emit(r, json: output.json) {
-      "deleted \(r.deletedRows) transcript\(r.deletedRows == 1 ? "" : "s"); database is \(Fmt.bytes(r.databaseBytes))\(r.vacuumed ? " (vacuumed)" : "")"
+      "deleted \(Fmt.count(r.deletedRows, "transcript")); database is \(Fmt.bytes(r.databaseBytes))\(r.vacuumed ? " (vacuumed)" : "")"
     }
   }
 }

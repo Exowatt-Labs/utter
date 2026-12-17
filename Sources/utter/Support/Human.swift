@@ -9,12 +9,12 @@ enum Human {
 
   /// `2026-12-17 18:40 ET  <id>  Slack  text…`
   static func line(_ t: Transcript) -> String {
-    "\(Eastern.short(t.createdAt))  \(t.id.uuidString.lowercased())  \(Fmt.pad(Fmt.oneLine(appName(t), max: 14), 14))  \(Fmt.oneLine(t.finalText, max: 70))"
+    "\(Eastern.short(t.createdAt))  \(t.id.uuidString)  \(Fmt.pad(Fmt.oneLine(appName(t), max: 14), 14))  \(Fmt.oneLine(t.finalText, max: 70))"
   }
 
   static func detail(_ t: Transcript) -> String {
     var lines = [
-      "id        \(t.id.uuidString.lowercased())",
+      "id        \(t.id.uuidString)",
       "time      \(Eastern.long(t.createdAt))",
       "app       \(appName(t))",
       "engine    \(t.engine) \(t.model), \(t.audioMs) ms audio, \(t.latencyMs) ms latency",
@@ -46,7 +46,8 @@ enum Human {
       "history      \(s.database)\(s.spooled > 0 ? ", \(s.spooled) spooled" : "")",
     ]
     if let p = s.permissions {
-      lines.append("permissions  microphone \(p.microphone), accessibility \(p.accessibility), input monitoring \(p.inputMonitoring)")
+      let show = { (s: String) in s.replacingOccurrences(of: "_", with: " ") }
+      lines.append("permissions  microphone \(show(p.microphone)), accessibility \(show(p.accessibility)), input monitoring \(show(p.inputMonitoring))")
     }
     return lines.joined(separator: "\n")
   }

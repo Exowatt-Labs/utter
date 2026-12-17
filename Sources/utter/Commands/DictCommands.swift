@@ -115,7 +115,7 @@ struct DictImport: UtterCommand {
       throw CLIError(.invalidInput, "expected a JSON array of {\"canonical\": ..., \"heardAs\": [...], \"kind\": \"word\"|\"command\"}: \(error.localizedDescription)")
     }
     let r = try await withService { try await $0.importTerms(items) }
-    try Out.emit(r, json: output.json) { "imported \(r.imported) term\(r.imported == 1 ? "" : "s")" }
+    try Out.emit(r, json: output.json) { "imported \(Fmt.count(r.imported, "term"))" }
   }
 }
 

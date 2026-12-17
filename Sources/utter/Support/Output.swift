@@ -92,6 +92,11 @@ enum Fmt {
     s.count >= width ? s : s + String(repeating: " ", count: width - s.count)
   }
 
+  /// "1 transcript", "3 transcripts".
+  static func count(_ n: Int, _ noun: String) -> String {
+    "\(n) \(noun)\(n == 1 ? "" : "s")"
+  }
+
   static func bytes(_ n: Int64) -> String {
     ByteCountFormatter.string(fromByteCount: n, countStyle: .file)
   }

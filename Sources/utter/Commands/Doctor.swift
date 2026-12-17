@@ -128,7 +128,7 @@ struct Doctor: UtterCommand {
     await history.close()
     var checks: [DoctorCheck] = []
     if s.reachable {
-      let detail = "\(s.database) ready, \(s.rowCount ?? 0) transcripts, schema v\(s.schemaVersion ?? 0)"
+      let detail = "\(s.database) ready, \(Fmt.count(s.rowCount ?? 0, "transcript")), schema v\(s.schemaVersion ?? 0)"
       checks.append(.init(name: "database", state: .ok, detail: detail))
     } else {
       var why = s.error ?? "unreachable"
@@ -137,7 +137,7 @@ struct Doctor: UtterCommand {
                           fix: fix ? "`brew services start postgresql@18` and check `brew services list`" : "`utter doctor --fix` starts Postgres and creates the database"))
     }
     if s.spoolLines > 0 {
-      checks.append(.init(name: "spool", state: .warn, detail: "\(s.spoolLines) transcripts wait in \(Paths.spoolFile.path)",
+      checks.append(.init(name: "spool", state: .warn, detail: "\(Fmt.count(s.spoolLines, "transcript")) waiting in \(Paths.spoolFile.path)",
                           fix: s.reachable ? "lines Postgres rejected stay there; see the file" : "they are saved when Postgres is back"))
     }
     return checks
