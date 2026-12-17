@@ -115,11 +115,14 @@ final class MCPProcess: @unchecked Sendable {
     try process.run()
   }
 
-  /// `UTTER_BIN`, else the `utter` next to the other build products.
+  /// `UTTER_BIN`, else the `utter` built next to this test bundle (any configuration), else
+  /// `.build/debug/utter`.
   static var binary: URL {
     if let bin = ProcessInfo.processInfo.environment["UTTER_BIN"] { return URL(fileURLWithPath: bin) }
+    let products = Bundle(for: MCPProcess.self).bundleURL.deletingLastPathComponent()
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    return root.appendingPathComponent(".build/debug/utter")
+    let candidates = [products.appendingPathComponent("utter"), root.appendingPathComponent(".build/debug/utter")]
+    return candidates.first { FileManager.default.isExecutableFile(atPath: $0.path) } ?? candidates[1]
   }
 
   func send(_ message: [String: Any]) throws {

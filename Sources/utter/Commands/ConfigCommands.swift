@@ -96,9 +96,8 @@ struct ConfigEdit: UtterCommand {
         return
       } catch {
         let e = CLIError.wrap(error)
-        Out.err("utter: \(e.message)")
         guard isatty(STDIN_FILENO) == 1 else { throw CLIError(.invalidConfig, "\(e.message); config unchanged") }
-        FileHandle.standardError.write(Data("Edit again? [Y/n] ".utf8))
+        FileHandle.standardError.write(Data("utter: \(e.message)\nEdit again? [Y/n] ".utf8))
         let answer = readLine()?.lowercased() ?? "n"
         if answer.hasPrefix("n") { throw CLIError(.invalidConfig, "config unchanged") }
       }
