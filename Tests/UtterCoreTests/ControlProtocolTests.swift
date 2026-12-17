@@ -94,6 +94,10 @@ private final class LineServer: @unchecked Sendable {
             while true {
                 let c = accept(fd, nil, nil)
                 if c < 0 { return }
+                // clientTimesOut's client is gone by the time the delayed reply goes out; without this
+                // the send raises SIGPIPE and kills the whole test process.
+                var on: Int32 = 1
+                setsockopt(c, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
                 var buf = [UInt8](repeating: 0, count: 4096)
                 var data = Data()
                 while !data.contains(0x0A) {
