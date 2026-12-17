@@ -102,8 +102,11 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     private func hotkeyLine() -> String {
-        if state.hotkeyHealth == .needsPermission { return "Hotkey needs Input Monitoring" }
-        if state.hotkeyHealth == .tapDisabled { return "Hotkey paused by macOS" }
+        // Chords are Carbon hotkeys and need no permission; modifier keys need the event tap.
+        if case .modifier = state.binding {
+            if state.hotkeyHealth == .needsPermission { return "Hotkey needs Input Monitoring" }
+            if state.hotkeyHealth == .tapDisabled { return "Hotkey paused by macOS" }
+        }
         let mode: String
         switch state.config.hotkey.mode {
         case .hold: mode = "hold to talk"

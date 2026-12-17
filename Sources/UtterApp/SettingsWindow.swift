@@ -63,9 +63,7 @@ struct SettingsView: View {
                     Text("Tap to start and stop").tag(Config.Hotkey.Mode.toggle)
                 }
                 if model.draft.hotkey.mode != .toggle {
-                    Stepper(value: $model.draft.hotkey.holdThresholdMs, in: 100...1500, step: 50) {
-                        LabeledContent("Hold threshold", value: "\(model.draft.hotkey.holdThresholdMs) ms")
-                    }
+                    NumberRow(label: "Hold threshold", value: $model.draft.hotkey.holdThresholdMs, range: 100...1500, step: 50, unit: "ms")
                 }
                 Text("Esc cancels a dictation.").font(.callout).foregroundStyle(.secondary)
             }
@@ -78,7 +76,6 @@ struct SettingsView: View {
                 }
                 switch model.draft.engine.active {
                 case "whisper":
-                    LabeledContent("Model", value: model.draft.engine.whisper.model)
                     ModelRow(state: state)
                 case "parakeet":
                     ModelRow(state: state)
@@ -87,9 +84,7 @@ struct SettingsView: View {
                     TextField("Model", text: $model.draft.engine.openai.model)
                     KeyFileField(path: $model.draft.engine.openai.apiKeyFile)
                     Toggle("Send dictionary words as a prompt", isOn: $model.draft.engine.openai.sendPrompt)
-                    Stepper(value: $model.draft.engine.openai.timeoutSeconds, in: 5...120, step: 5) {
-                        LabeledContent("Timeout", value: "\(model.draft.engine.openai.timeoutSeconds) s")
-                    }
+                    NumberRow(label: "Timeout", value: $model.draft.engine.openai.timeoutSeconds, range: 5...120, step: 5, unit: "s")
                     Text("Audio is sent to this server when it is the active engine.")
                         .font(.callout).foregroundStyle(.secondary)
                 }
@@ -120,10 +115,8 @@ struct SettingsView: View {
 
             Section("History") {
                 Toggle("Keep every transcript", isOn: $model.draft.history.enabled)
-                Stepper(value: $model.draft.history.retentionDays, in: 1...365) {
-                    LabeledContent("Keep for", value: "\(model.draft.history.retentionDays) days")
-                }
-                .disabled(!model.draft.history.enabled)
+                NumberRow(label: "Keep for", value: $model.draft.history.retentionDays, range: 1...365, step: 1, unit: "days")
+                    .disabled(!model.draft.history.enabled)
                 Picker("Size limit", selection: $model.draft.history.maxBytes) {
                     ForEach(Self.sizes, id: \.self) { bytes in
                         Text(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .binary)).tag(bytes)
@@ -177,26 +170,43 @@ struct SettingsView: View {
     }
 }
 
-/// The active engine's model: downloading or loading, ready, or a Download button.
+/// A number with its unit and a stepper, lined up like the other rows.
+struct NumberRow: View {
+    let label: String
+    @Binding var value: Int
+    let range: ClosedRange<Int>
+    let step: Int
+    let unit: String
+
+    var body: some View {
+        LabeledContent(label) {
+            HStack(spacing: 6) {
+                Text("\(value) \(unit)").monospacedDigit()
+                Stepper(label, value: $value, in: range, step: step).labelsHidden()
+            }
+        }
+    }
+}
+
+/// The active engine's model: its name, and download or load progress, its
+/// status, or a Download button.
 struct ModelRow: View {
     @ObservedObject var state: AppState
 
     var body: some View {
         let info = state.engines.first(where: \.active)
-        if let progress = state.modelProgress {
-            ProgressView(value: progress) { Text("Downloading") }
-        } else if let p = state.engineProgress, p.engine == info?.id {
-            LabeledContent("Model") {
-                HStack(spacing: 6) {
+        LabeledContent("Model") {
+            HStack(spacing: 8) {
+                Text(info?.model ?? state.config.engine.whisper.model).foregroundStyle(.secondary)
+                if let progress = state.modelProgress {
+                    ProgressView(value: progress).frame(width: 120)
+                    Text("\(Int(progress * 100))%").monospacedDigit().foregroundStyle(.secondary)
+                } else if let p = state.engineProgress, p.engine == info?.id {
                     ProgressView().controlSize(.small)
-                    Text(p.detail).foregroundStyle(.secondary)
+                    Text(p.phase.rawValue).foregroundStyle(.secondary)
+                } else if info != nil, info?.installed == false, info?.remote == false {
+                    Button("Download") { state.downloadModel() }
                 }
-            }
-        } else if info?.installed == true || info?.remote == true {
-            LabeledContent("Model", value: info?.status ?? "")
-        } else {
-            LabeledContent("Model") {
-                Button("Download") { state.downloadModel() }
             }
         }
     }

@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import AVFoundation
 import UtterCore
 
@@ -436,7 +437,9 @@ final class AppState: ObservableObject {
             _ = gesture.reset()
             return
         }
-        if TextInserter.secureInputActive() {
+        // Only the cheap system-wide check here: key-down must start capture
+        // at once. The focused-field check runs again before inserting.
+        if IsSecureEventInputEnabled() {
             _ = gesture.reset()
             pill?.flash("Secure input is on, not recording")
             Log.info("secure input active; not recording")
