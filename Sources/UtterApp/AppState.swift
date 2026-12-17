@@ -1,14 +1,615 @@
 import AppKit
+import AVFoundation
 import UtterCore
 
-/// Owns the app's long-lived objects. Scaffold stub, owned by the app worker.
-@MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
-    private var menuBar: MenuBarController?
-    private(set) var config = Config()
+/// The history target for the pipeline. Postgres can come up after launch
+/// (or go away), so the store behind it changes at runtime.
+actor LiveHistory: TranscriptRecorder {
+    private var enabled = true
+    private var transcripts: TranscriptStore?
+    private let spool: Spool
 
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        config = (try? ConfigStore.load()) ?? Config()
-        menuBar = MenuBarController()
+    init(spool: Spool) {
+        self.spool = spool
+    }
+
+    func set(enabled: Bool, transcripts: TranscriptStore?) {
+        self.enabled = enabled
+        self.transcripts = transcripts
+    }
+
+    func record(_ transcript: Transcript) async -> PersistOutcome {
+        await HistoryService(enabled: enabled, transcripts: transcripts, spool: spool).record(transcript)
+    }
+}
+
+/// Where the pipeline reads the dictionary from; the Postgres store is set
+/// once connected.
+final class DictionarySource: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _store: DictionaryStore?
+    var store: DictionaryStore? {
+        get { lock.withLock { _store } }
+        set { lock.withLock { _store = newValue } }
+    }
+
+    func load() async -> [DictionaryTerm] {
+        await DictationPipeline.loadTerms(mirror: Paths.dictionaryMirror, store: store)
+    }
+}
+
+/// Owns the long-lived pieces and runs the dictation loop:
+/// hotkey edge → gesture → capture → pipeline (persisted) → insert.
+@MainActor
+final class AppState: ObservableObject {
+    struct Options {
+        /// No hotkey, microphone, permissions, pill or menu: the control
+        /// socket only (UTTER_HEADLESS_TEST).
+        var headless = false
+        /// Insert transcripts at the cursor. Off for the headless smoke.
+        var insert = true
+    }
+
+    @Published private(set) var config: Config
+    @Published private(set) var state: DictationState = .idle
+    @Published private(set) var latched = false
+    @Published private(set) var engineReady = false
+    @Published private(set) var engineStatus = "loading"
+    /// `ready`, `unavailable` or `disabled`.
+    @Published private(set) var databaseState = "unavailable"
+    @Published private(set) var recent: [Transcript] = []
+    @Published private(set) var hotkeyHealth: HotkeyMonitor.Health = .needsPermission
+    /// 0…1 while a model downloads.
+    @Published private(set) var modelProgress: Double?
+    @Published private(set) var lastError: String?
+
+    let options: Options
+    let registry: EngineRegistry
+    let spool = Spool()
+    let pipeline: DictationPipeline
+    private(set) var transcripts: TranscriptStore?
+    private(set) var dictionaryStore: DictionaryStore?
+
+    private let history: LiveHistory
+    private let dictionary = DictionarySource()
+    private var database: Database?
+    private var gesture: HotkeyGesture
+    private var hotkey: HotkeyMonitor?
+    private var capture: AudioCapture?
+    private var inserter: TextInserter?
+    let pill: RecordingPill?
+    private var server: ControlServer?
+    private var watcher: ConfigWatcher?
+    private var target: DictationPipeline.Target?
+    private var inFlight = 0
+    private var maintenance: Timer?
+    private var lastPrune: Date?
+    private var lastConnectAttempt: Date?
+
+    init(options: Options) {
+        let loaded: Config
+        do {
+            loaded = try ConfigStore.load()
+        } catch {
+            Log.error("\(error.localizedDescription); using defaults until config.json is fixed")
+            loaded = Config()
+        }
+        self.options = options
+        self.config = loaded
+        self.registry = EngineRegistry(config: loaded)
+        self.history = LiveHistory(spool: spool)
+        self.gesture = HotkeyGesture(
+            mode: HotkeyGesture.Mode(rawValue: loaded.hotkey.mode.rawValue) ?? .hybrid,
+            holdThreshold: Double(loaded.hotkey.holdThresholdMs) / 1000
+        )
+        let registry = self.registry
+        let dictionary = self.dictionary
+        self.pipeline = DictationPipeline(
+            config: loaded,
+            engine: { id in try await registry.engine(id) },
+            terms: { await dictionary.load() },
+            recorder: history
+        )
+        self.pill = options.headless ? nil : RecordingPill()
+        pill?.enabled = loaded.ui.showPill
+    }
+
+    // MARK: - Launch
+
+    /// Starts everything. Throws when another instance owns the control socket.
+    func launch() throws {
+        try Paths.ensureAll()
+        let server = ControlServer { [weak self] request in
+            guard let self else { return .failure("Utter is shutting down") }
+            return await self.handle(request)
+        }
+        do {
+            try server.start()
+            self.server = server
+        } catch let error as ControlServer.StartError {
+            if case .alreadyRunning = error { throw error }
+            // Dictation works without the socket; only the CLI loses it.
+            Log.error("control socket: \(error)")
+        }
+
+        if !options.headless {
+            let monitor = HotkeyMonitor(binding: Self.binding(for: config))
+            monitor.onInput = { [weak self] input, time in self?.feed(input, at: time) }
+            monitor.onHealthChange = { [weak self] health in self?.hotkeyHealth = health }
+            monitor.start()
+            hotkeyHealth = monitor.health
+            hotkey = monitor
+
+            let capture = AudioCapture()
+            let pill = self.pill
+            capture.onLevel = { level in pill?.pushLevel(level) }
+            capture.prewarm()
+            self.capture = capture
+            LoginItem.sync(enabled: config.ui.launchAtLogin)
+        }
+        if options.insert && !options.headless {
+            inserter = TextInserter()
+        }
+
+        let watcher = ConfigWatcher(files: [Paths.configFile, Paths.dictionaryMirror]) { [weak self] file in
+            self?.fileChanged(file)
+        }
+        watcher.start()
+        self.watcher = watcher
+
+        Task {
+            await connectDatabase()
+            await pipeline.reloadDictionary()
+        }
+        Task { await prepareEngine() }
+        maintenance = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.maintain() }
+        }
+    }
+
+    func shutdown() {
+        server?.stop()
+        hotkey?.stop()
+        capture?.cancel()
+    }
+
+    static func binding(for config: Config) -> HotkeyBinding {
+        do {
+            return try HotkeyBinding(parsing: config.hotkey.key)
+        } catch {
+            Log.warning("hotkey.key \"\(config.hotkey.key)\": \(error); using right_option")
+            return .modifier(.rightOption)
+        }
+    }
+
+    var binding: HotkeyBinding { Self.binding(for: config) }
+
+    // MARK: - Engine and database
+
+    func prepareEngine() async {
+        engineReady = false
+        let active = config.engine.active
+        if active == "whisper", !ModelManager().isInstalled(whisperModel: config.engine.whisper.model) {
+            engineStatus = "model not downloaded"
+            return
+        }
+        if active == "openai", config.engine.openai.baseURL.isEmpty {
+            engineStatus = "set the server URL in Settings"
+            return
+        }
+        engineStatus = "loading"
+        do {
+            try await pipeline.prepare()
+            // A switch while loading wins; its own prepare reports.
+            guard active == config.engine.active else { return }
+            engineReady = true
+            engineStatus = "ready"
+            Log.info("engine \(active) ready")
+        } catch {
+            engineStatus = Self.short(error)
+            Log.error("engine \(active): \(error.localizedDescription)")
+        }
+    }
+
+    func downloadModel() {
+        guard modelProgress == nil else { return }
+        let name = config.engine.whisper.model
+        modelProgress = 0
+        Task {
+            do {
+                _ = try await ModelManager().download(whisperModel: name) { p in
+                    Task { @MainActor [weak self] in
+                        if self?.modelProgress != nil { self?.modelProgress = p }
+                    }
+                }
+                modelProgress = nil
+                await prepareEngine()
+            } catch {
+                modelProgress = nil
+                engineStatus = "download failed: \(Self.short(error))"
+                Log.error("model download: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    func connectDatabase() async {
+        lastConnectAttempt = Date()
+        guard config.history.enabled else {
+            databaseState = "disabled"
+            transcripts = nil
+            dictionaryStore = nil
+            dictionary.store = nil
+            await history.set(enabled: false, transcripts: nil)
+            return
+        }
+        let db = Database(url: config.history.databaseURL)
+        switch await db.bootstrap() {
+        case .ready:
+            let store = TranscriptStore(db: db)
+            database = db
+            transcripts = store
+            dictionaryStore = DictionaryStore(db: db)
+            dictionary.store = dictionaryStore
+            databaseState = "ready"
+            await history.set(enabled: true, transcripts: store)
+            Log.info("history: Postgres ready")
+            await drainSpool()
+            await pruneIfDue(force: true)
+            await refreshRecent()
+        case .unavailable(let why):
+            databaseState = "unavailable"
+            await history.set(enabled: true, transcripts: nil)
+            Log.warning("history: Postgres unavailable (\(why)); transcripts go to the spool")
+        }
+    }
+
+    private func drainSpool() async {
+        guard let transcripts, await spool.count() > 0 else { return }
+        do {
+            let n = try await spool.drain(into: transcripts)
+            if n > 0 { Log.info("history: drained \(n) spooled transcripts") }
+        } catch {
+            Log.warning("history: spool drain failed: \(error.localizedDescription)")
+        }
+    }
+
+    private func pruneIfDue(force: Bool = false) async {
+        guard let database, config.history.enabled else { return }
+        if !force, let lastPrune, Date().timeIntervalSince(lastPrune) < 3600 { return }
+        lastPrune = Date()
+        do {
+            let r = try await Retention(db: database).prune(maxAgeDays: config.history.retentionDays, maxBytes: config.history.maxBytes)
+            if r.deletedRows > 0 { Log.info("history: pruned \(r.deletedRows) rows") }
+        } catch {
+            Log.warning("history: prune failed: \(error.localizedDescription)")
+        }
+    }
+
+    /// Every minute: retry Postgres (every 5 min), drain the spool, prune hourly.
+    private func maintain() {
+        Task {
+            if databaseState == "unavailable", Date().timeIntervalSince(lastConnectAttempt ?? .distantPast) > 300 {
+                await connectDatabase()
+            } else if databaseState == "ready" {
+                await drainSpool()
+                await pruneIfDue()
+            }
+        }
+    }
+
+    func refreshRecent() async {
+        guard let transcripts else { return }
+        if let latest = try? await transcripts.latest(limit: 10) {
+            recent = latest
+        }
+    }
+
+    private func remember(_ t: Transcript) {
+        recent.removeAll { $0.id == t.id }
+        recent.insert(t, at: 0)
+        if recent.count > 10 { recent.removeLast(recent.count - 10) }
+    }
+
+    // MARK: - Config
+
+    /// Applies a change from the app (Settings, menu) and saves it.
+    func updateConfig(_ change: (inout Config) -> Void) {
+        var new = config
+        change(&new)
+        guard new != config else { return }
+        do {
+            try ConfigStore.save(new)
+            watcher?.noteWritten(Paths.configFile)
+            apply(new)
+        } catch {
+            lastError = error.localizedDescription
+            Log.error("saving config: \(error.localizedDescription)")
+        }
+    }
+
+    private func fileChanged(_ file: URL) {
+        if file == Paths.configFile {
+            reloadConfig()
+        } else {
+            Task {
+                await pipeline.reloadDictionary()
+                Log.info("dictionary reloaded (\(await pipeline.termCount) terms)")
+            }
+        }
+    }
+
+    @discardableResult
+    func reloadConfig() -> Bool {
+        do {
+            apply(try ConfigStore.load())
+            return true
+        } catch {
+            lastError = error.localizedDescription
+            Log.error("\(error.localizedDescription); keeping the previous settings")
+            pill?.flash("config.json is invalid; keeping the previous settings")
+            return false
+        }
+    }
+
+    private func apply(_ new: Config) {
+        let old = config
+        guard new != old else { return }
+        config = new
+        lastError = nil
+
+        if new.hotkey != old.hotkey {
+            gesture.mode = HotkeyGesture.Mode(rawValue: new.hotkey.mode.rawValue) ?? .hybrid
+            gesture.holdThreshold = Double(new.hotkey.holdThresholdMs) / 1000
+            if new.hotkey.key != old.hotkey.key {
+                if let action = gesture.reset() { perform(action) }
+                hotkey?.setBinding(Self.binding(for: new))
+                Log.info("hotkey is now \(Self.binding(for: new).displayName)")
+            }
+        }
+        pill?.enabled = new.ui.showPill
+        if new.ui.launchAtLogin != old.ui.launchAtLogin, !options.headless {
+            LoginItem.sync(enabled: new.ui.launchAtLogin)
+        }
+        Task {
+            await registry.update(config: new)
+            await pipeline.update(config: new)
+            if new.engine != old.engine { await prepareEngine() }
+            if new.history.enabled != old.history.enabled || new.history.databaseURL != old.history.databaseURL {
+                await connectDatabase()
+            }
+        }
+    }
+
+    // MARK: - Dictation loop
+
+    func feed(_ input: HotkeyGesture.Input, at time: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        guard let action = gesture.handle(input, at: time) else { return }
+        perform(action)
+    }
+
+    private func perform(_ action: HotkeyGesture.Action) {
+        switch action {
+        case .start: beginRecording()
+        case .latched:
+            latched = true
+            pill?.show(.recording(latched: true))
+        case .stop: finishRecording()
+        case .cancel: cancelRecording()
+        }
+    }
+
+    private func beginRecording() {
+        guard let capture else {
+            _ = gesture.reset()
+            return
+        }
+        if TextInserter.secureInputActive() {
+            _ = gesture.reset()
+            pill?.flash("Secure input is on, not recording")
+            Log.info("secure input active; not recording")
+            return
+        }
+        let front = FrontApp.current()
+        target = DictationPipeline.Target(bundleId: front.bundleId, name: front.name)
+        do {
+            try capture.start()
+        } catch {
+            _ = gesture.reset()
+            let message = (error as? CaptureError)?.userMessage ?? "Microphone failed to start"
+            pill?.flash(message)
+            Log.error("capture: \(error)")
+            return
+        }
+        state = .recording
+        latched = false
+        hotkey?.setRecording(true)
+        pill?.show(.recording(latched: false))
+        if config.ui.sounds { NSSound(named: "Tink")?.play() }
+    }
+
+    private func finishRecording() {
+        guard let capture, state == .recording else { return }
+        hotkey?.setRecording(false)
+        latched = false
+        let samples: [Float]
+        do {
+            samples = try capture.finish()
+        } catch {
+            state = inFlight > 0 ? .transcribing : .idle
+            pill?.flash((error as? CaptureError)?.userMessage ?? "Recording failed")
+            return
+        }
+        if config.ui.sounds { NSSound(named: "Pop")?.play() }
+        let target = self.target
+        self.target = nil
+        state = .transcribing
+        pill?.show(.transcribing)
+        Task { _ = await transcribe(AudioBuffer16k(samples: samples), target: target, insert: inserter != nil) }
+    }
+
+    private func cancelRecording() {
+        guard state == .recording else { return }
+        hotkey?.setRecording(false)
+        latched = false
+        capture?.cancel()
+        target = nil
+        state = inFlight > 0 ? .transcribing : .idle
+        pill?.hide()
+        Log.info("dictation cancelled")
+    }
+
+    struct DictationResult {
+        var outcome: DictationPipeline.Outcome
+        var inserted: TextInserter.Outcome?
+    }
+
+    /// Runs the pipeline (which saves the transcript), then inserts it.
+    private func transcribe(_ audio: AudioBuffer16k, target: DictationPipeline.Target?, insert: Bool) async -> Result<DictationResult, Error> {
+        inFlight += 1
+        defer {
+            inFlight -= 1
+            if state == .transcribing, inFlight == 0 { state = .idle }
+        }
+        do {
+            let out = try await pipeline.process(audio, target: target)
+            remember(out.transcript)
+            var inserted: TextInserter.Outcome?
+            if insert, let inserter {
+                inserted = inserter.insert(
+                    out.transcript.finalText,
+                    method: config.insert.method.rawValue,
+                    restoreClipboard: config.insert.restoreClipboard,
+                    restoreDelayMs: config.insert.restoreDelayMs
+                )
+            }
+            let t = out.transcript
+            Log.info("dictation: \(t.audioMs) ms audio, engine \(out.engineMs) ms, total \(t.latencyMs) ms, \(t.finalText.count) chars, \(t.corrections.count) fixes, \(out.persisted.rawValue), \(inserted.map { "\($0)" } ?? "not inserted")")
+            if state != .recording {
+                switch (inserted, out.persisted) {
+                case (.secureField?, _): pill?.flash("Secure field: saved to history, not inserted")
+                case (.copied?, _): pill?.flash("Copied: press ⌘V to paste")
+                case (_, .failed): pill?.flash("Inserted, but not saved to history")
+                default: pill?.hide()
+                }
+            }
+            return .success(DictationResult(outcome: out, inserted: inserted))
+        } catch {
+            if state != .recording {
+                if case DictationError.noSpeech = error { pill?.hide() } else { pill?.flash("Transcription failed: \(Self.short(error))") }
+            }
+            if !(error is DictationError) { Log.error("transcription: \(error.localizedDescription)") }
+            return .failure(error)
+        }
+    }
+
+    // MARK: - Control socket
+
+    func handle(_ request: ControlRequest) async -> ControlResponse {
+        switch request {
+        case .status:
+            return .success(status: await status())
+        case .start, .stop, .toggle, .cancel:
+            guard capture != nil else { return .failure("no microphone in headless mode; use dictate_file") }
+            let input: HotkeyGesture.Input
+            switch request {
+            case .start: input = .commandStart
+            case .stop: input = .commandStop
+            case .toggle: input = .commandToggle
+            default: input = .commandCancel
+            }
+            feed(input)
+            return .success(status: await status())
+        case .reload:
+            let ok = reloadConfig()
+            await pipeline.reloadDictionary()
+            let n = await pipeline.termCount
+            return ok ? .success(message: "reloaded config and \(n) dictionary terms") : .failure(lastError ?? "invalid config")
+        case .insertTest(let text):
+            guard let inserter else { return .failure("insertion is disabled in this instance") }
+            let outcome = inserter.insert(
+                text, method: config.insert.method.rawValue,
+                restoreClipboard: config.insert.restoreClipboard, restoreDelayMs: config.insert.restoreDelayMs
+            )
+            return outcome == .secureField ? .failure("a secure field has focus; nothing inserted") : .success(message: "\(outcome)")
+        case .dictateFile(let path):
+            let audio: AudioBuffer16k
+            do {
+                audio = try AudioBuffer16k(contentsOf: URL(fileURLWithPath: (path as NSString).expandingTildeInPath))
+            } catch {
+                return .failure(error.localizedDescription)
+            }
+            let front = options.headless ? FrontApp(bundleId: nil, name: nil) : FrontApp.current()
+            let target = DictationPipeline.Target(bundleId: front.bundleId, name: front.name)
+            if state == .idle { state = .transcribing }
+            pill?.show(.transcribing)
+            switch await transcribe(audio, target: target, insert: inserter != nil) {
+            case .success(let r):
+                let where_ = r.inserted.map { "inserted: \($0)" } ?? "not inserted (insertion disabled)"
+                return .success(transcript: r.outcome.transcript, message: "\(where_); history: \(r.outcome.persisted.rawValue)")
+            case .failure(let error):
+                return .failure(error.localizedDescription)
+            }
+        }
+    }
+
+    func status() async -> AppStatus {
+        let perms = PermissionState.current
+        return AppStatus(
+            state: state,
+            engine: config.engine.active,
+            model: DictationPipeline.modelName(config.engine.active, config),
+            engineReady: engineReady,
+            hotkey: config.hotkey.key,
+            mode: config.hotkey.mode,
+            database: databaseState,
+            spooled: await spool.count(),
+            permissions: PermissionStatus(
+                microphone: perms.microphone.rawValue,
+                accessibility: perms.accessibility.rawValue,
+                inputMonitoring: perms.inputMonitoring.rawValue
+            )
+        )
+    }
+
+    // MARK: - Actions from the UI
+
+    func copy(_ text: String) {
+        if let inserter {
+            inserter.copy(text)
+        } else {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+        }
+    }
+
+    /// Adds `canonical` (and its heard-as spellings) to the dictionary.
+    func addWord(_ canonical: String, heardAs: [String]) async throws {
+        let word = canonical.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !word.isEmpty else { return }
+        guard let store = dictionaryStore else {
+            throw UtterError.databaseUnavailable("Postgres is not running, so the word could not be saved")
+        }
+        if heardAs.isEmpty {
+            let existing = try await store.list()
+            if !existing.contains(where: { $0.canonical == word }) {
+                try await store.upsert(DictionaryTerm(canonical: word, kind: word.hasPrefix("/") ? .command : .word, source: "user"))
+            }
+        } else {
+            for alias in heardAs {
+                try await store.fix(wrong: alias, right: word)
+            }
+        }
+        await pipeline.reloadDictionary()
+    }
+
+    /// Suspends the hotkey while Settings records a new one.
+    func setHotkeySuspended(_ on: Bool) {
+        if on, let action = gesture.reset() { perform(action) }
+        hotkey?.setSuspended(on)
+    }
+
+    static func short(_ error: Error) -> String {
+        let text = (error as? LocalizedError)?.errorDescription ?? "\(error)"
+        return text.count > 90 ? String(text.prefix(87)) + "…" : text
     }
 }
