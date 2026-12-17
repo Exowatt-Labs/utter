@@ -30,8 +30,10 @@ cask "utter" do
   ]
 
   caveats <<~EOS
-    Utter needs three permissions in System Settings > Privacy & Security:
-    Microphone, Accessibility and Input Monitoring. It walks you through them on first launch.
+    Open Utter once from Applications. It needs three permissions in System Settings >
+    Privacy & Security: Microphone, Accessibility and Input Monitoring, and walks you
+    through them. (Until the app has been opened, running `utter` shows macOS's
+    "downloaded from the Internet" prompt once.)
 
     History is kept in a local PostgreSQL database. If you don't have one:
       brew install postgresql@18 && brew services start postgresql@18

@@ -122,3 +122,10 @@ is written by the `tap` step through the GitHub contents API; never edit it by h
 `packaging/utter.rb.in` instead. It installs `Utter.app`, links the CLI, quits the app on
 uninstall, and `brew uninstall --zap --cask utter` also removes the config, app data, models and
 preferences. The history database stays in Postgres; drop it yourself with `dropdb utter`.
+
+Homebrew 6+ only loads casks from taps you trust. Installing with the full name
+(`exowatt-labs/exowatt/utter`) trusts that one cask, so later `brew upgrade --cask utter` works.
+
+Homebrew quarantines what it downloads, so the first launch shows macOS's "downloaded from the
+Internet" prompt. Opening the app answers it; until then, running `utter` in a terminal shows
+the same prompt and waits for it.
