@@ -31,37 +31,6 @@ public protocol TranscriptRecorder: Sendable {
     func record(_ transcript: Transcript) async -> PersistOutcome
 }
 
-/// The real recorder over `TranscriptStore` and `Spool`.
-public struct HistoryService: TranscriptRecorder {
-    public let enabled: Bool
-    public let transcripts: TranscriptStore?
-    public let spool: Spool
-
-    public init(enabled: Bool, transcripts: TranscriptStore?, spool: Spool) {
-        self.enabled = enabled
-        self.transcripts = transcripts
-        self.spool = spool
-    }
-
-    public func record(_ transcript: Transcript) async -> PersistOutcome {
-        guard enabled else { return .disabled }
-        if let transcripts {
-            do {
-                try await transcripts.insert(transcript)
-                return .stored
-            } catch {
-                // Fall through to the spool; it drains when Postgres is back.
-            }
-        }
-        do {
-            try await spool.append(transcript)
-            return .spooled
-        } catch {
-            return .failed
-        }
-    }
-}
-
 /// audio -> engine (with dictionary hints) -> corrector -> optional LLM
 /// cleanup -> Transcript, kept (Postgres or spool) before it is returned, so
 /// the caller inserts only what is already saved.
