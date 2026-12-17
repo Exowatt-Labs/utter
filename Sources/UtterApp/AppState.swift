@@ -79,7 +79,8 @@ final class AppState: ObservableObject {
     private var inserter: TextInserter?
     let pill: RecordingPill?
     private var server: ControlServer?
-    private var watcher: ConfigWatcher?
+    private var configWatcher: ConfigWatcher?
+    private var mirrorWatcher: FileContentWatcher?
     private var target: DictationPipeline.Target?
     private var inFlight = 0
     private var maintenance: Timer?
@@ -151,15 +152,30 @@ final class AppState: ObservableObject {
             inserter = TextInserter()
         }
 
-        let watcher = ConfigWatcher(files: [Paths.configFile, Paths.dictionaryMirror]) { [weak self] file in
-            self?.fileChanged(file)
+        let configWatcher = ConfigWatcher { result in
+            DispatchQueue.main.async { MainActor.assumeIsolated { [weak self] in self?.configChanged(result) } }
         }
-        watcher.start()
-        self.watcher = watcher
+        do {
+            try configWatcher.start()
+            self.configWatcher = configWatcher
+        } catch {
+            Log.warning("not watching config.json: \(error.localizedDescription)")
+        }
+        let mirrorWatcher = FileContentWatcher(file: Paths.dictionaryMirror) { [weak self] in
+            guard let self else { return }
+            Task {
+                await self.pipeline.reloadDictionary()
+                Log.info("dictionary reloaded (\(await self.pipeline.termCount) terms)")
+            }
+        }
+        mirrorWatcher.start()
+        self.mirrorWatcher = mirrorWatcher
 
         Task {
-            await connectDatabase()
+            // The mirror is local and fast; Postgres can take a while to start.
             await pipeline.reloadDictionary()
+            await connectDatabase()
+            if databaseState == "ready" { await pipeline.reloadDictionary() }
         }
         Task { await prepareEngine() }
         maintenance = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
@@ -168,6 +184,8 @@ final class AppState: ObservableObject {
     }
 
     func shutdown() {
+        configWatcher?.stop()
+        mirrorWatcher?.stop()
         server?.stop()
         hotkey?.stop()
         capture?.cancel()
@@ -319,7 +337,6 @@ final class AppState: ObservableObject {
         guard new != config else { return }
         do {
             try ConfigStore.save(new)
-            watcher?.noteWritten(Paths.configFile)
             apply(new)
         } catch {
             lastError = error.localizedDescription
@@ -327,14 +344,14 @@ final class AppState: ObservableObject {
         }
     }
 
-    private func fileChanged(_ file: URL) {
-        if file == Paths.configFile {
-            reloadConfig()
-        } else {
-            Task {
-                await pipeline.reloadDictionary()
-                Log.info("dictionary reloaded (\(await pipeline.termCount) terms)")
-            }
+    private func configChanged(_ result: Result<Config, Error>) {
+        switch result {
+        case .success(let new):
+            apply(new)
+        case .failure(let error):
+            lastError = error.localizedDescription
+            Log.error("\(error.localizedDescription); keeping the previous settings")
+            pill?.flash("config.json is invalid; keeping the previous settings")
         }
     }
 

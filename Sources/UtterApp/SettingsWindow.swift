@@ -286,11 +286,12 @@ final class HotkeyRecorderModel: ObservableObject {
                 stop()
                 return nil
             }
-            let chord = HotkeyBinding.chord(.init(keyCode: UInt32(event.keyCode), modifiers: modifiers))
             do {
-                stop(with: try HotkeyBinding(parsing: chord.configString))
+                stop(with: try HotkeyBinding(recordedKeyCode: UInt32(event.keyCode), modifiers: modifiers))
+            } catch HotkeyBinding.ParseError.unsupportedKey {
+                message = "That key can't be the hotkey"
             } catch {
-                message = "\(error)"
+                message = modifiers.isEmpty ? "Add ⌃, ⌥, ⌘ or ⇧, or press a modifier alone" : "That shortcut can't be the hotkey"
             }
             return nil
         }

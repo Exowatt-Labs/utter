@@ -102,7 +102,7 @@ public actor DictationPipeline {
     private let clock: @Sendable () -> Date
 
     private var terms: [DictionaryTerm]?
-    private var corrector = Corrector(terms: [])
+    private var corrector = Corrector(terms: [], phonetic: true)
 
     public init(config: Config, engines: EngineRegistry, transcripts: TranscriptStore?, dictionary: DictionaryStore?, spool: Spool) {
         self.init(
@@ -128,14 +128,21 @@ public actor DictationPipeline {
     }
 
     public func update(config: Config) {
+        let phoneticChanged = config.dictionary.phonetic != self.config.dictionary.phonetic
         self.config = config
+        if phoneticChanged, let terms {
+            corrector = Corrector(terms: terms, phonetic: config.dictionary.phonetic)
+        }
     }
 
     /// Re-reads the dictionary (after `utter dict fix`, a mirror change or `reload`).
     public func reloadDictionary() async {
         let loaded = await loadTerms()
         terms = loaded
-        corrector = Corrector(terms: loaded)
+        corrector = Corrector(terms: loaded, phonetic: config.dictionary.phonetic)
+        // Loads the word list now (on this actor, off the main thread), not
+        // during the first dictation.
+        _ = corrector.correct("warm up")
     }
 
     public var termCount: Int { terms?.count ?? 0 }
@@ -240,11 +247,8 @@ public actor DictationPipeline {
     /// The dictionary as the app sees it: the JSON mirror (works with
     /// Postgres down), else Postgres, else nothing.
     public static func loadTerms(mirror: URL, store: DictionaryStore?) async -> [DictionaryTerm] {
-        if let data = try? Data(contentsOf: mirror) {
-            if let terms = try? UtterJSON.decoder().decode([DictionaryTerm].self, from: data) { return terms }
-            let iso = JSONDecoder()
-            iso.dateDecodingStrategy = .iso8601
-            if let terms = try? iso.decode([DictionaryTerm].self, from: data) { return terms }
+        if FileManager.default.fileExists(atPath: mirror.path), let terms = try? DictionaryMirror(url: mirror).read() {
+            return terms
         }
         if let store, let terms = try? await store.list() { return terms }
         return []

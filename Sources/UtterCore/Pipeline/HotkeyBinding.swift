@@ -19,54 +19,54 @@ public enum HotkeyBinding: Equatable, Hashable, Sendable {
     }
 
     public enum ParseError: Error, Equatable, CustomStringConvertible {
-        case empty
-        case unknownKey(String)
-        case needsModifier(String)
-        case reserved(String)
+        case unsupportedKey(UInt32)
 
         public var description: String {
             switch self {
-            case .empty: return "hotkey is empty"
-            case .unknownKey(let k): return "unknown key \"\(k)\""
-            case .needsModifier(let k): return "\"\(k)\" needs a modifier (ctrl, opt, cmd or shift), or use a modifier key on its own"
-            case .reserved(let k): return "\"\(k)\" is reserved (Esc cancels a dictation)"
+            case .unsupportedKey: return "that key can't be the hotkey; use a letter, digit, space, an arrow or f1-f20 with a modifier"
             }
         }
     }
 
-    /// Parses a config value. Case and spaces are ignored; `-` also works as
-    /// the separator for modifier names written with a dash (`right-option`).
+    /// Parses a config value. `HotkeySpec` (the config validator) decides
+    /// what is valid; this maps it to key codes the app can bind.
     public init(parsing raw: String) throws {
-        let text = raw.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !text.isEmpty else { throw ParseError.empty }
-        if let key = ModifierKey(name: text) {
+        switch try HotkeySpec.parse(raw) {
+        case .modifier(let name):
+            guard let key = ModifierKey(rawValue: name) else {
+                throw UtterError.invalidConfig("hotkey.key \"\(raw)\" is not a modifier key")
+            }
             self = .modifier(key)
-            return
+        case .chord(let modifiers, let key):
+            guard let code = KeyCodes.code(for: key) else {
+                throw UtterError.invalidConfig("hotkey.key \"\(raw)\": no key code for \"\(key)\"")
+            }
+            var m: ChordModifiers = []
+            for mod in modifiers {
+                switch mod {
+                case .control: m.insert(.control)
+                case .option: m.insert(.option)
+                case .command: m.insert(.command)
+                case .shift: m.insert(.shift)
+                }
+            }
+            self = .chord(Chord(keyCode: code, modifiers: m))
         }
-        // "+" splits a chord; a trailing "+" means the plus key is not
-        // supported, which is fine: it is "=" with shift on US layouts.
-        let parts = text.split(separator: "+", omittingEmptySubsequences: false).map {
-            $0.trimmingCharacters(in: .whitespaces)
-        }
-        var modifiers: ChordModifiers = []
-        for part in parts.dropLast() {
-            guard let m = ChordModifiers(name: part) else { throw ParseError.unknownKey(part) }
-            modifiers.insert(m)
-        }
-        let last = parts.last ?? ""
-        guard let code = KeyCodes.code(for: last) else { throw ParseError.unknownKey(last) }
-        if code == KeyCodes.escape { throw ParseError.reserved(last) }
-        if modifiers.isEmpty, !KeyCodes.isFunctionKey(code) { throw ParseError.needsModifier(last) }
-        self = .chord(Chord(keyCode: code, modifiers: modifiers))
     }
 
-    /// The canonical config string: `right_option`, `ctrl+opt+space`.
+    /// A key the recorder saw, checked against what the config accepts.
+    public init(recordedKeyCode code: UInt32, modifiers: ChordModifiers) throws {
+        guard let name = KeyCodes.name(for: code) else { throw ParseError.unsupportedKey(code) }
+        self = try HotkeyBinding(parsing: (modifiers.names + [name]).joined(separator: "+"))
+    }
+
+    /// The canonical config string, as `HotkeySpec` writes it: `right_option`, `ctrl+opt+space`.
     public var configString: String {
         switch self {
         case .modifier(let key):
             return key.rawValue
         case .chord(let chord):
-            return (chord.modifiers.names + [KeyCodes.name(for: chord.keyCode)]).joined(separator: "+")
+            return (chord.modifiers.names + [KeyCodes.name(for: chord.keyCode) ?? "key\(chord.keyCode)"]).joined(separator: "+")
         }
     }
 
@@ -93,22 +93,6 @@ public enum ModifierKey: String, CaseIterable, Sendable {
     case rightShift = "right_shift"
     case leftShift = "left_shift"
     case fn
-
-    init?(name: String) {
-        let normalized = name.replacingOccurrences(of: "-", with: "_").replacingOccurrences(of: " ", with: "_")
-        let aliases: [String: ModifierKey] = [
-            "right_opt": .rightOption, "right_alt": .rightOption,
-            "left_opt": .leftOption, "left_alt": .leftOption,
-            "right_cmd": .rightCommand, "left_cmd": .leftCommand,
-            "right_ctrl": .rightControl, "left_ctrl": .leftControl,
-            "globe": .fn,
-        ]
-        if let key = ModifierKey(rawValue: normalized) ?? aliases[normalized] {
-            self = key
-        } else {
-            return nil
-        }
-    }
 
     /// The virtual key code a `flagsChanged` event carries for this key.
     public var keyCode: Int64 {
@@ -173,23 +157,17 @@ public struct ChordModifiers: OptionSet, Hashable, Sendable {
     public static let shift = ChordModifiers(rawValue: 1 << 2)
     public static let command = ChordModifiers(rawValue: 1 << 3)
 
-    init?(name: String) {
-        switch name {
-        case "ctrl", "control", "⌃": self = .control
-        case "opt", "option", "alt", "⌥": self = .option
-        case "shift", "⇧": self = .shift
-        case "cmd", "command", "⌘": self = .command
-        default: return nil
-        }
+    /// Config order, as `HotkeySpec` writes it: ctrl, opt, cmd, shift.
+    var names: [String] {
+        [(ChordModifiers.control, "ctrl"), (.option, "opt"), (.command, "cmd"), (.shift, "shift")]
+            .filter { contains($0.0) }.map(\.1)
     }
 
-    /// Canonical order, as macOS draws shortcuts: ⌃ ⌥ ⇧ ⌘.
-    private static let ordered: [(ChordModifiers, String, String)] = [
-        (.control, "ctrl", "⌃"), (.option, "opt", "⌥"), (.shift, "shift", "⇧"), (.command, "cmd", "⌘"),
-    ]
-
-    var names: [String] { Self.ordered.filter { contains($0.0) }.map(\.1) }
-    var symbols: String { Self.ordered.filter { contains($0.0) }.map(\.2).joined() }
+    /// Display order, as macOS draws shortcuts: ⌃ ⌥ ⇧ ⌘.
+    var symbols: String {
+        [(ChordModifiers.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘")]
+            .filter { contains($0.0) }.map(\.1).joined()
+    }
 
     /// Carbon `RegisterEventHotKey` modifier bits (cmdKey, shiftKey, optionKey, controlKey).
     public var carbonFlags: UInt32 {
@@ -212,11 +190,10 @@ public struct ChordModifiers: OptionSet, Hashable, Sendable {
     }
 }
 
-/// US-layout names for macOS virtual key codes (kVK_*). Chords are bound by
-/// key code, so on other layouts the name is the key's US position.
+/// Names (as in `HotkeySpec.chordKeys`) for macOS virtual key codes
+/// (kVK_*, US layout). Chords bind by key code, so on other layouts the name
+/// is the key's US position.
 public enum KeyCodes {
-    public static let escape: UInt32 = 53
-
     private static let table: [(String, UInt32, String)] = {
         var rows: [(String, UInt32, String)] = []
         let letters: [(String, UInt32)] = [
@@ -230,12 +207,11 @@ public enum KeyCodes {
         ]
         rows += digits.map { ($0.0, $0.1, $0.0) }
         rows += [
-            ("=", 24, "="), ("-", 27, "-"), ("]", 30, "]"), ("[", 33, "["), ("'", 39, "'"), (";", 41, ";"),
-            ("\\", 42, "\\"), (",", 43, ","), ("/", 44, "/"), (".", 47, "."), ("`", 50, "`"),
+            ("equal", 24, "="), ("minus", 27, "-"), ("right_bracket", 30, "]"), ("left_bracket", 33, "["),
+            ("quote", 39, "'"), ("semicolon", 41, ";"), ("backslash", 42, "\\"), ("comma", 43, ","),
+            ("slash", 44, "/"), ("period", 47, "."), ("grave", 50, "`"),
             ("space", 49, "Space"), ("return", 36, "↩"), ("tab", 48, "⇥"), ("delete", 51, "⌫"),
-            ("escape", 53, "⎋"), ("left", 123, "←"), ("right", 124, "→"), ("down", 125, "↓"), ("up", 126, "↑"),
-            ("home", 115, "↖"), ("end", 119, "↘"), ("pageup", 116, "⇞"), ("pagedown", 121, "⇟"),
-            ("forwarddelete", 117, "⌦"),
+            ("left", 123, "←"), ("right", 124, "→"), ("down", 125, "↓"), ("up", 126, "↑"),
         ]
         let fkeys: [UInt32] = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80, 90]
         for (i, code) in fkeys.enumerated() {
@@ -244,30 +220,15 @@ public enum KeyCodes {
         return rows
     }()
 
-    private static let aliases: [String: String] = [
-        "enter": "return", "esc": "escape", "spacebar": "space", "backspace": "delete",
-        "minus": "-", "equal": "=", "comma": ",", "period": ".", "slash": "/", "backslash": "\\",
-        "semicolon": ";", "quote": "'", "grave": "`", "leftbracket": "[", "rightbracket": "]",
-    ]
-
     public static func code(for name: String) -> UInt32? {
-        let key = aliases[name] ?? name
-        if let row = table.first(where: { $0.0 == key }) { return row.1 }
-        // Keys without a name (keypad, media) round-trip as "key<code>".
-        if key.hasPrefix("key"), let code = UInt32(key.dropFirst(3)), code < 128 { return code }
-        return nil
+        table.first(where: { $0.0 == name })?.1
     }
 
-    public static func name(for code: UInt32) -> String {
-        table.first(where: { $0.1 == code })?.0 ?? "key\(code)"
+    public static func name(for code: UInt32) -> String? {
+        table.first(where: { $0.1 == code })?.0
     }
 
     public static func displayName(for code: UInt32) -> String {
         table.first(where: { $0.1 == code })?.2 ?? "Key \(code)"
-    }
-
-    /// F1–F20 may be bound without a modifier; nothing types them.
-    public static func isFunctionKey(_ code: UInt32) -> Bool {
-        name(for: code).first == "f" && name(for: code).count > 1 && name(for: code).dropFirst().allSatisfy(\.isNumber)
     }
 }

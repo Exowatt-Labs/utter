@@ -152,11 +152,26 @@ import Testing
 @Suite struct HotkeyBindingTests {
     @Test func parsesModifierKeys() throws {
         #expect(try HotkeyBinding(parsing: "right_option") == .modifier(.rightOption))
-        #expect(try HotkeyBinding(parsing: "Right-Option") == .modifier(.rightOption))
+        #expect(try HotkeyBinding(parsing: " Right_Option ") == .modifier(.rightOption))
         #expect(try HotkeyBinding(parsing: "fn") == .modifier(.fn))
         #expect(try HotkeyBinding(parsing: "left_command") == .modifier(.leftCommand))
+        #expect(try HotkeyBinding(parsing: "left_shift") == .modifier(.leftShift))
         #expect(ModifierKey.rightOption.keyCode == 61)
         #expect(ModifierKey(keyCode: 62) == .rightControl)
+    }
+
+    @Test func everyModifierKeyHasABinding() throws {
+        for name in HotkeySpec.modifierKeys {
+            #expect(try HotkeyBinding(parsing: name).configString == name)
+        }
+        #expect(Set(ModifierKey.allCases.map(\.rawValue)) == Set(HotkeySpec.modifierKeys))
+    }
+
+    @Test func everyChordKeyHasAKeyCode() throws {
+        for key in HotkeySpec.chordKeys {
+            let binding = try HotkeyBinding(parsing: "ctrl+\(key)")
+            #expect(binding.configString == "ctrl+\(key)")
+        }
     }
 
     @Test func parsesChordsAndRoundTrips() throws {
@@ -164,16 +179,25 @@ import Testing
         #expect(b == .chord(.init(keyCode: 49, modifiers: [.control, .option])))
         #expect(b.configString == "ctrl+opt+space")
         #expect(b.displayName == "⌃⌥Space")
-        #expect(try HotkeyBinding(parsing: "cmd + shift + D").configString == "shift+cmd+d")
-        #expect(try HotkeyBinding(parsing: "f5") == .chord(.init(keyCode: 96, modifiers: [])))
-        #expect(try HotkeyBinding(parsing: "opt+key82").configString == "opt+key82")
+        // Config order (HotkeySpec): ctrl, opt, cmd, shift. Display order: ⌃⌥⇧⌘.
+        let d = try HotkeyBinding(parsing: "cmd + shift + D")
+        #expect(d.configString == "cmd+shift+d")
+        #expect(d.configString == (try HotkeySpec.parse("cmd + shift + D")).description)
+        #expect(d.displayName == "⇧⌘D")
     }
 
-    @Test func rejectsBadValues() {
-        #expect(throws: HotkeyBinding.ParseError.empty) { try HotkeyBinding(parsing: " ") }
-        #expect(throws: HotkeyBinding.ParseError.needsModifier("a")) { try HotkeyBinding(parsing: "a") }
-        #expect(throws: HotkeyBinding.ParseError.reserved("esc")) { try HotkeyBinding(parsing: "ctrl+esc") }
-        #expect(throws: HotkeyBinding.ParseError.unknownKey("hyper")) { try HotkeyBinding(parsing: "hyper+a") }
+    @Test func recorderKeysAreCheckedLikeTheConfig() throws {
+        #expect(try HotkeyBinding(recordedKeyCode: 49, modifiers: [.control, .option]).configString == "ctrl+opt+space")
+        #expect(try HotkeyBinding(recordedKeyCode: 27, modifiers: [.command]).configString == "cmd+minus")
+        // A key with no config name (Home) and a bare key are both refused.
+        #expect(throws: HotkeyBinding.ParseError.unsupportedKey(115)) { try HotkeyBinding(recordedKeyCode: 115, modifiers: [.control]) }
+        #expect(throws: (any Error).self) { try HotkeyBinding(recordedKeyCode: 0, modifiers: []) }
+    }
+
+    @Test func rejectsWhatTheConfigRejects() {
+        for bad in ["", "a", "ctrl+esc", "hyper+a", "ctrl+"] {
+            #expect(throws: (any Error).self) { try HotkeyBinding(parsing: bad) }
+        }
     }
 
     @Test func carbonFlags() throws {

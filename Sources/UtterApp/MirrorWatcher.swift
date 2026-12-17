@@ -44,47 +44,42 @@ final class DirectoryWatcher {
     }
 }
 
-/// Watches `config.json` and `dictionary.json` and reports which changed,
-/// by content, so a write that changes nothing does nothing.
+/// Watches one file (the dictionary mirror) and reports a change of content,
+/// so a write that changes nothing does nothing. config.json has its own
+/// watcher in UtterCore (`ConfigWatcher`).
 @MainActor
-final class ConfigWatcher {
-    private var watchers: [DirectoryWatcher] = []
+final class FileContentWatcher {
+    private let file: URL
+    private var watcher: DirectoryWatcher?
     private var poll: Timer?
-    private var stamps: [URL: Data] = [:]
-    private let files: [URL]
-    private let onChange: @MainActor (URL) -> Void
+    private var stamp: Data?
+    private let onChange: @MainActor () -> Void
 
-    init(files: [URL], onChange: @escaping @MainActor (URL) -> Void) {
-        self.files = files
+    init(file: URL, onChange: @escaping @MainActor () -> Void) {
+        self.file = file
         self.onChange = onChange
-        for file in files { stamps[file] = try? Data(contentsOf: file) }
+        stamp = try? Data(contentsOf: file)
     }
 
     func start() {
-        let dirs = Set(files.map { $0.deletingLastPathComponent().standardizedFileURL })
-        watchers = dirs.map { dir in
-            DirectoryWatcher(url: dir) { [weak self] in self?.check() }
-        }
-        watchers.forEach { $0.start() }
-        // In-place writes (some editors) change no directory entry; a slow
-        // poll catches those. Both files are small.
+        let watcher = DirectoryWatcher(url: file.deletingLastPathComponent()) { [weak self] in self?.check() }
+        watcher.start()
+        self.watcher = watcher
+        // In-place writes change no directory entry; a slow poll catches them.
         poll = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.check() }
         }
     }
 
-    /// After the app itself wrote a file, so its own write is not reported back.
-    func noteWritten(_ file: URL) {
-        stamps[file] = try? Data(contentsOf: file)
+    func stop() {
+        watcher?.stop()
+        poll?.invalidate()
     }
 
     private func check() {
-        for file in files {
-            let now = try? Data(contentsOf: file)
-            if now != stamps[file] {
-                stamps[file] = now
-                onChange(file)
-            }
-        }
+        let now = try? Data(contentsOf: file)
+        guard now != stamp else { return }
+        stamp = now
+        onChange()
     }
 }

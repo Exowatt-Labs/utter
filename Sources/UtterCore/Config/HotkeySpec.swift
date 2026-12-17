@@ -25,7 +25,10 @@ public enum HotkeySpec: Sendable, Equatable, CustomStringConvertible {
         }
     }
 
-    public static let modifierKeys = ["right_option", "left_option", "right_command", "fn", "right_control", "right_shift"]
+    public static let modifierKeys = [
+        "right_option", "left_option", "right_command", "left_command", "fn",
+        "right_control", "left_control", "right_shift", "left_shift",
+    ]
 
     /// Keys a chord can end with. Esc is left out because it cancels a recording.
     public static let chordKeys: [String] =
