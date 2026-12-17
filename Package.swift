@@ -74,5 +74,11 @@ let package = Package(
             dependencies: ["UtterCore"],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
+        // CLI argument parsing, --json shapes and an `utter mcp` round trip (cli worker).
+        .testTarget(
+            name: "UtterCLITests",
+            dependencies: ["utter", "UtterCore"],
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
     ]
 )
