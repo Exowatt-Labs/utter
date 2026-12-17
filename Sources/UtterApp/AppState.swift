@@ -317,6 +317,8 @@ final class AppState: ObservableObject {
     /// Every minute: notice Postgres coming back (HistoryService reconnects by
     /// itself after a failed insert; this covers an idle app), prune hourly.
     private func maintain() {
+        // Builds the input once microphone access arrives (a no-op once built).
+        if state == .idle { capture?.prewarm() }
         Task {
             if databaseState == "unavailable", config.history.enabled,
                Date().timeIntervalSince(lastConnectAttempt ?? .distantPast) > 300 {
