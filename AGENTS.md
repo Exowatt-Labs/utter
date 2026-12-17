@@ -8,11 +8,13 @@ server (`utter mcp`). Swift package, swift-tools 6.0.
 - `Sources/UtterCore`: everything shared by app, CLI and MCP; no AppKit. Config, Paths,
   Dictionary (corrector, prompt builder), Store (Postgres), Engines, Pipeline, Control socket,
   Cleanup.
-- `Sources/UtterApp`: the AppKit menu-bar app. SwiftPM product `UtterApp`; the bundle ships it as
-  `Utter.app` (product names `Utter` and `utter` would collide on case-insensitive volumes).
+- `Sources/UtterApp`: the AppKit menu-bar app. SwiftPM product `UtterApp`, shipped as
+  `Utter.app/Contents/MacOS/UtterApp` (product names `Utter` and `utter` would collide on
+  case-insensitive volumes).
 - `Sources/utter`: the CLI and `MCP/`.
 - `Sources/CWhisper`: whisper.cpp + ggml (Metal, Accelerate).
-- `Tests/UtterCoreTests`: unit tests. Store tests need Postgres and skip without it.
+- `Tests/UtterCoreTests`: unit tests in swift-testing (`import Testing`; XCTest needs full Xcode).
+  Store tests need Postgres and skip without it.
 - `scripts/`, `packaging/`: app bundle, signing, notarization, cask.
 
 More in [docs/architecture.md](docs/architecture.md).

@@ -3,7 +3,7 @@ import PackageDescription
 
 // The app's SwiftPM product is `UtterApp`, not `Utter`: macOS volumes are case-insensitive by
 // default, so binaries named `Utter` and `utter` would overwrite each other in .build.
-// scripts/build-app.sh installs it as Utter.app/Contents/MacOS/Utter.
+// Utter.app ships it as Contents/MacOS/UtterApp (CFBundleExecutable); the display name stays Utter.
 let package = Package(
     name: "Utter",
     platforms: [.macOS(.v14)],

@@ -34,7 +34,21 @@ public struct DictionaryTerm: Codable, Sendable, Identifiable, Equatable {
         self.kind = kind
         self.enabled = enabled
         self.source = source
-        self.createdAt = createdAt
-        self.updatedAt = updatedAt
+        self.createdAt = createdAt.roundedToMilliseconds()
+        self.updatedAt = updatedAt.roundedToMilliseconds()
+    }
+
+    // Decoding goes through init so dates land on the millisecond grid (exact round trips).
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try c.decode(UUID.self, forKey: .id),
+            canonical: try c.decode(String.self, forKey: .canonical),
+            heardAs: try c.decodeIfPresent([String].self, forKey: .heardAs) ?? [],
+            kind: try c.decodeIfPresent(Kind.self, forKey: .kind) ?? .word,
+            enabled: try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true,
+            source: try c.decodeIfPresent(String.self, forKey: .source) ?? "user",
+            createdAt: try c.decode(Date.self, forKey: .createdAt),
+            updatedAt: try c.decode(Date.self, forKey: .updatedAt))
     }
 }

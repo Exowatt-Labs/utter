@@ -30,7 +30,7 @@ public struct Transcript: Codable, Sendable, Identifiable, Equatable {
         appName: String? = nil
     ) {
         self.id = id
-        self.createdAt = createdAt
+        self.createdAt = createdAt.roundedToMilliseconds()
         self.rawText = rawText
         self.finalText = finalText
         self.corrections = corrections
@@ -40,6 +40,23 @@ public struct Transcript: Codable, Sendable, Identifiable, Equatable {
         self.latencyMs = latencyMs
         self.appBundleId = appBundleId
         self.appName = appName
+    }
+
+    // Decoding goes through init so createdAt lands on the millisecond grid (exact round trips).
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try c.decode(UUID.self, forKey: .id),
+            createdAt: try c.decode(Date.self, forKey: .createdAt),
+            rawText: try c.decode(String.self, forKey: .rawText),
+            finalText: try c.decode(String.self, forKey: .finalText),
+            corrections: try c.decodeIfPresent([Correction].self, forKey: .corrections) ?? [],
+            engine: try c.decode(String.self, forKey: .engine),
+            model: try c.decode(String.self, forKey: .model),
+            audioMs: try c.decode(Int.self, forKey: .audioMs),
+            latencyMs: try c.decode(Int.self, forKey: .latencyMs),
+            appBundleId: try c.decodeIfPresent(String.self, forKey: .appBundleId),
+            appName: try c.decodeIfPresent(String.self, forKey: .appName))
     }
 }
 
