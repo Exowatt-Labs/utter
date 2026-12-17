@@ -2,24 +2,21 @@ import AppKit
 import AVFoundation
 import UtterCore
 
-/// The history target for the pipeline. Postgres can come up after launch
-/// (or go away), so the store behind it changes at runtime.
+/// The history target for the pipeline. A change of `history.*` settings
+/// swaps in a new `HistoryService`, so the pipeline holds this instead.
 actor LiveHistory: TranscriptRecorder {
-    private var enabled = true
-    private var transcripts: TranscriptStore?
-    private let spool: Spool
+    private var service: HistoryService
 
-    init(spool: Spool) {
-        self.spool = spool
+    init(_ service: HistoryService) {
+        self.service = service
     }
 
-    func set(enabled: Bool, transcripts: TranscriptStore?) {
-        self.enabled = enabled
-        self.transcripts = transcripts
+    func set(_ service: HistoryService) {
+        self.service = service
     }
 
     func record(_ transcript: Transcript) async -> PersistOutcome {
-        await HistoryService(enabled: enabled, transcripts: transcripts, spool: spool).record(transcript)
+        await service.record(transcript)
     }
 }
 
@@ -70,14 +67,16 @@ final class AppState: ObservableObject {
 
     let options: Options
     let registry: EngineRegistry
-    let spool = Spool()
     let pipeline: DictationPipeline
-    private(set) var transcripts: TranscriptStore?
-    private(set) var dictionaryStore: DictionaryStore?
+    /// One long-lived history service: connect, record (Postgres or spool,
+    /// with its own reconnect), prune, and the dictionary store.
+    private(set) var history: HistoryService
+    /// Set while Postgres answers.
+    var transcripts: TranscriptStore? { databaseState == "ready" ? history.transcripts : nil }
+    var dictionaryStore: DictionaryStore? { databaseState == "ready" ? history.dictionary : nil }
 
-    private let history: LiveHistory
+    private let liveHistory: LiveHistory
     private let dictionary = DictionarySource()
-    private var database: Database?
     private var gesture: HotkeyGesture
     private var hotkey: HotkeyMonitor?
     private var capture: AudioCapture?
@@ -103,7 +102,8 @@ final class AppState: ObservableObject {
         self.options = options
         self.config = loaded
         self.registry = EngineRegistry(config: loaded)
-        self.history = LiveHistory(spool: spool)
+        self.history = HistoryService(config: loaded)
+        self.liveHistory = LiveHistory(history)
         self.gesture = HotkeyGesture(
             mode: HotkeyGesture.Mode(rawValue: loaded.hotkey.mode.rawValue) ?? .hybrid,
             holdThreshold: Double(loaded.hotkey.holdThresholdMs) / 1000
@@ -114,7 +114,7 @@ final class AppState: ObservableObject {
             config: loaded,
             engine: { id in try await registry.engine(id) },
             terms: { await dictionary.load() },
-            recorder: history
+            recorder: liveHistory
         )
         self.pill = options.headless ? nil : RecordingPill()
         pill?.enabled = loaded.ui.showPill
@@ -195,6 +195,8 @@ final class AppState: ObservableObject {
     }
 
     func shutdown() {
+        let history = self.history
+        Task { await history.close() }
         configWatcher?.stop()
         mirrorWatcher?.stop()
         server?.stop()
@@ -259,66 +261,70 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// Connects history (starting Homebrew Postgres once if it is down) and
+    /// drains the spool. With history off, nothing is kept.
     func connectDatabase() async {
         lastConnectAttempt = Date()
         guard config.history.enabled else {
             databaseState = "disabled"
-            transcripts = nil
-            dictionaryStore = nil
             dictionary.store = nil
-            await history.set(enabled: false, transcripts: nil)
             return
         }
-        let db = Database(url: config.history.databaseURL)
-        switch await db.bootstrap() {
-        case .ready:
-            let store = TranscriptStore(db: db)
-            database = db
-            transcripts = store
-            dictionaryStore = DictionaryStore(db: db)
-            dictionary.store = dictionaryStore
-            databaseState = "ready"
-            await history.set(enabled: true, transcripts: store)
-            Log.info("history: Postgres ready")
-            await drainSpool()
-            await pruneIfDue(force: true)
-            await refreshRecent()
+        let state = await history.start()
+        switch state {
+        case .ready: databaseUp()
         case .unavailable(let why):
             databaseState = "unavailable"
-            await history.set(enabled: true, transcripts: nil)
+            dictionary.store = nil
             Log.warning("history: Postgres unavailable (\(why)); transcripts go to the spool")
         }
     }
 
-    private func drainSpool() async {
-        guard let transcripts, await spool.count() > 0 else { return }
-        do {
-            let n = try await spool.drain(into: transcripts)
-            if n > 0 { Log.info("history: drained \(n) spooled transcripts") }
-        } catch {
-            Log.warning("history: spool drain failed: \(error.localizedDescription)")
+    private func databaseUp() {
+        guard databaseState != "ready" else { return }
+        databaseState = "ready"
+        dictionary.store = history.dictionary
+        Log.info("history: Postgres ready")
+        Task {
+            await pruneIfDue(force: true)
+            await refreshRecent()
         }
     }
 
+    /// A `history.*` change: a new service for the new database or switch.
+    private func replaceHistory(_ config: Config) async {
+        let old = history
+        history = HistoryService(config: config)
+        await liveHistory.set(history)
+        databaseState = "unavailable"
+        await connectDatabase()
+        await old.close()
+    }
+
     private func pruneIfDue(force: Bool = false) async {
-        guard let database, config.history.enabled else { return }
+        guard databaseState == "ready", config.history.enabled else { return }
         if !force, let lastPrune, Date().timeIntervalSince(lastPrune) < 3600 { return }
         lastPrune = Date()
         do {
-            let r = try await Retention(db: database).prune(maxAgeDays: config.history.retentionDays, maxBytes: config.history.maxBytes)
+            let r = try await history.prune(maxAgeDays: config.history.retentionDays, maxBytes: config.history.maxBytes)
             if r.deletedRows > 0 { Log.info("history: pruned \(r.deletedRows) rows") }
         } catch {
             Log.warning("history: prune failed: \(error.localizedDescription)")
         }
     }
 
-    /// Every minute: retry Postgres (every 5 min), drain the spool, prune hourly.
+    /// Every minute: notice Postgres coming back (HistoryService reconnects by
+    /// itself after a failed insert; this covers an idle app), prune hourly.
     private func maintain() {
         Task {
-            if databaseState == "unavailable", Date().timeIntervalSince(lastConnectAttempt ?? .distantPast) > 300 {
-                await connectDatabase()
+            if databaseState == "unavailable", config.history.enabled,
+               Date().timeIntervalSince(lastConnectAttempt ?? .distantPast) > 300 {
+                lastConnectAttempt = Date()
+                if await history.reconnect() {
+                    databaseUp()
+                    await pipeline.reloadDictionary()
+                }
             } else if databaseState == "ready" {
-                await drainSpool()
                 await pruneIfDue()
             }
         }
@@ -402,7 +408,7 @@ final class AppState: ObservableObject {
             await pipeline.update(config: new)
             await refreshEngines()
             if new.history.enabled != old.history.enabled || new.history.databaseURL != old.history.databaseURL {
-                await connectDatabase()
+                await replaceHistory(new)
             }
         }
     }
@@ -589,7 +595,7 @@ final class AppState: ObservableObject {
             hotkey: config.hotkey.key,
             mode: config.hotkey.mode,
             database: databaseState,
-            spooled: await spool.count(),
+            spooled: await history.spool.count(),
             permissions: PermissionStatus(
                 microphone: perms.microphone.rawValue,
                 accessibility: perms.accessibility.rawValue,
