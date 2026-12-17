@@ -63,9 +63,17 @@ public struct ModelManager: Sendable {
             return dest
         }
         try Paths.ensureDirectory(dest.deletingLastPathComponent())
+        let lock = try Self.lock(dest.deletingLastPathComponent())
+        defer { close(lock) }
+        if isInstalled(whisperModel: name) { // another process may have finished it just before we took the lock
+            progress(1)
+            return dest
+        }
         let part = dest.appendingPathExtension("part")
         try await Downloader(url: m.url, file: part, total: m.bytes, progress: progress).run()
-        guard Self.size(of: part) == m.bytes else {
+        let got = Self.size(of: part) ?? 0
+        if got > m.bytes { try? FileManager.default.removeItem(at: part) }
+        guard got == m.bytes else {
             throw UtterError.io("model download stopped early; run it again to resume (\(part.path))")
         }
         do {
@@ -87,6 +95,8 @@ public struct ModelManager: Sendable {
         try Self.verify(source, sha256: m.sha256)
         let dest = whisperModelURL(name)
         try Paths.ensureDirectory(dest.deletingLastPathComponent())
+        let lock = try Self.lock(dest.deletingLastPathComponent())
+        defer { close(lock) }
         if Self.sameFile(source, dest) { return dest }
         let tmp = dest.appendingPathExtension("installing")
         try? fm.removeItem(at: tmp)
@@ -123,6 +133,18 @@ public struct ModelManager: Sendable {
             hasher.update(data: chunk)
         }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// An exclusive lock on the model directory, so the app and the CLI never write the same file at once.
+    /// The caller closes the returned descriptor to release it.
+    private static func lock(_ dir: URL) throws -> Int32 {
+        let fd = open(dir.path, O_RDONLY)
+        guard fd >= 0 else { throw UtterError.io("cannot open \(dir.path)") }
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+            close(fd)
+            throw UtterError.io("another Utter process is downloading or installing a model; try again when it finishes")
+        }
+        return fd
     }
 
     static func size(of url: URL) -> Int64? {
