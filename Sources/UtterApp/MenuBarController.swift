@@ -65,7 +65,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let engine = NSMenuItem(title: "Engine", action: nil, keyEquivalent: "")
         let engineMenu = NSMenu()
         for (id, title) in [("whisper", "Whisper (on this Mac)"), ("parakeet", "Parakeet (on this Mac)"), ("openai", "OpenAI-compatible server")] {
-            let e = action(title, #selector(chooseEngine(_:)))
+            let status = state.engines.first(where: { $0.id == id })?.status ?? ""
+            let e = action(status.isEmpty ? title : "\(title) · \(status)", #selector(chooseEngine(_:)))
             e.representedObject = id
             e.state = config.engine.active == id ? .on : .off
             engineMenu.addItem(e)
@@ -82,7 +83,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         menu.addItem(.separator())
         menu.addItem(action("Quit Utter", #selector(quit), key: "q"))
 
-        Task { await state.refreshRecent() }
+        Task {
+            await state.refreshRecent()
+            await state.refreshEngines()
+        }
     }
 
     private func statusLine() -> String {

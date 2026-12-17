@@ -155,21 +155,25 @@ struct OnboardingView: View {
     private var modelSubtitle: String {
         switch state.config.engine.active {
         case "whisper": return "Whisper \(state.config.engine.whisper.model)"
-        case "parakeet": return "Parakeet, downloaded on first use"
+        case "parakeet": return "Parakeet \(ParakeetEngine.modelName)"
         default: return "OpenAI-compatible server"
         }
     }
 
     @ViewBuilder
     private var modelControl: some View {
+        let info = state.engines.first(where: \.active)
         HStack {
             Spacer(minLength: 0)
             if let progress = state.modelProgress {
                 ProgressView(value: progress).frame(width: 150)
                 Text("\(Int(progress * 100))%").monospacedDigit().foregroundStyle(.secondary)
-            } else if state.config.engine.active != "whisper"
-                        || ModelManager().isInstalled(whisperModel: state.config.engine.whisper.model) {
-                Label(state.engineReady ? "Ready" : state.engineStatus.capitalizedFirst, systemImage: state.engineReady ? "checkmark.circle.fill" : "hourglass")
+            } else if let p = state.engineProgress, p.engine == info?.id {
+                ProgressView().controlSize(.small)
+                Text(p.phase.rawValue.capitalizedFirst).foregroundStyle(.secondary)
+            } else if info == nil || info?.installed == true || info?.remote == true {
+                Label(state.engineReady ? "Ready" : state.engineStatus.capitalizedFirst,
+                      systemImage: state.engineReady ? "checkmark.circle.fill" : "hourglass")
                     .foregroundStyle(.secondary)
             } else {
                 Button("Download") { state.downloadModel() }

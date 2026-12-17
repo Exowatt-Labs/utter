@@ -81,7 +81,7 @@ struct SettingsView: View {
                     LabeledContent("Model", value: model.draft.engine.whisper.model)
                     ModelRow(state: state)
                 case "parakeet":
-                    Text("Downloads its model on first use.").font(.callout).foregroundStyle(.secondary)
+                    ModelRow(state: state)
                 default:
                     TextField("Server URL", text: $model.draft.engine.openai.baseURL, prompt: Text("https://host/v1"))
                     TextField("Model", text: $model.draft.engine.openai.model)
@@ -177,19 +177,26 @@ struct SettingsView: View {
     }
 }
 
-/// The whisper model: installed, downloading, or a Download button.
+/// The active engine's model: downloading or loading, ready, or a Download button.
 struct ModelRow: View {
     @ObservedObject var state: AppState
 
     var body: some View {
-        let installed = ModelManager().isInstalled(whisperModel: state.config.engine.whisper.model)
+        let info = state.engines.first(where: \.active)
         if let progress = state.modelProgress {
             ProgressView(value: progress) { Text("Downloading") }
-        } else if installed {
-            LabeledContent("Download", value: "Installed")
+        } else if let p = state.engineProgress, p.engine == info?.id {
+            LabeledContent("Model") {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text(p.detail).foregroundStyle(.secondary)
+                }
+            }
+        } else if info?.installed == true || info?.remote == true {
+            LabeledContent("Model", value: info?.status ?? "")
         } else {
-            LabeledContent("Download") {
-                Button("Download (about 1.6 GB)") { state.downloadModel() }
+            LabeledContent("Model") {
+                Button("Download") { state.downloadModel() }
             }
         }
     }

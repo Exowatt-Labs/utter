@@ -55,12 +55,17 @@ final class AppState: ObservableObject {
     @Published private(set) var latched = false
     @Published private(set) var engineReady = false
     @Published private(set) var engineStatus = "loading"
+    /// Every engine, from `EngineRegistry.list()`.
+    @Published private(set) var engines: [EngineRegistry.Info] = []
+    /// The latest download or load step, while one runs.
+    @Published private(set) var engineProgress: EngineProgress?
     /// `ready`, `unavailable` or `disabled`.
     @Published private(set) var databaseState = "unavailable"
     @Published private(set) var recent: [Transcript] = []
     @Published private(set) var hotkeyHealth: HotkeyMonitor.Health = .needsPermission
     /// 0…1 while a model downloads.
     @Published private(set) var modelProgress: Double?
+    private var downloading = false
     @Published private(set) var lastError: String?
 
     let options: Options
@@ -177,7 +182,13 @@ final class AppState: ObservableObject {
             await connectDatabase()
             if databaseState == "ready" { await pipeline.reloadDictionary() }
         }
-        Task { await prepareEngine() }
+        Task {
+            await registry.setProgressHandler { progress in
+                Task { @MainActor [weak self] in self?.engineProgressed(progress) }
+            }
+            await registry.warm()
+            await refreshEngines()
+        }
         maintenance = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.maintain() }
         }
@@ -204,49 +215,47 @@ final class AppState: ObservableObject {
 
     // MARK: - Engine and database
 
-    func prepareEngine() async {
-        engineReady = false
-        let active = config.engine.active
-        if active == "whisper", !ModelManager().isInstalled(whisperModel: config.engine.whisper.model) {
+    /// Re-reads every engine's state; the active one drives the menu's status line.
+    func refreshEngines() async {
+        let list = await registry.list()
+        engines = list
+        guard let active = list.first(where: \.active) else { return }
+        engineReady = active.ready
+        if let p = engineProgress, p.engine == active.id, p.phase == .downloading || p.phase == .compiling {
+            engineStatus = p.fraction.map { "\(p.phase.rawValue) \(Int($0 * 100))%" } ?? p.phase.rawValue
+        } else if active.status == "not downloaded" {
             engineStatus = "model not downloaded"
-            return
-        }
-        if active == "openai", config.engine.openai.baseURL.isEmpty {
-            engineStatus = "set the server URL in Settings"
-            return
-        }
-        engineStatus = "loading"
-        do {
-            try await pipeline.prepare()
-            // A switch while loading wins; its own prepare reports.
-            guard active == config.engine.active else { return }
-            engineReady = true
-            engineStatus = "ready"
-            Log.info("engine \(active) ready")
-        } catch {
-            engineStatus = Self.short(error)
-            Log.error("engine \(active): \(error.localizedDescription)")
+        } else if active.status == "not configured" {
+            engineStatus = "set the server in Settings"
+        } else {
+            engineStatus = active.status
         }
     }
 
+    private func engineProgressed(_ p: EngineProgress) {
+        engineProgress = (p.phase == .ready || p.phase == .failed) ? nil : p
+        if p.phase == .downloading { modelProgress = p.fraction ?? modelProgress ?? 0 }
+        if p.phase == .failed { Log.error(p.detail) } else if p.phase == .ready { Log.info(p.detail) }
+        Task { await refreshEngines() }
+    }
+
+    /// Downloads the active engine's model, then warms it.
     func downloadModel() {
-        guard modelProgress == nil else { return }
-        let name = config.engine.whisper.model
+        guard !downloading else { return }
+        downloading = true
         modelProgress = 0
+        let id = config.engine.active
         Task {
             do {
-                _ = try await ModelManager().download(whisperModel: name) { p in
-                    Task { @MainActor [weak self] in
-                        if self?.modelProgress != nil { self?.modelProgress = p }
-                    }
-                }
-                modelProgress = nil
-                await prepareEngine()
+                try await registry.download(id)
+                await registry.warm()
             } catch {
-                modelProgress = nil
-                engineStatus = "download failed: \(Self.short(error))"
+                lastError = "Download failed: \(Self.short(error))"
                 Log.error("model download: \(error.localizedDescription)")
             }
+            downloading = false
+            modelProgress = nil
+            await refreshEngines()
         }
     }
 
@@ -388,9 +397,10 @@ final class AppState: ObservableObject {
             LoginItem.sync(enabled: new.ui.launchAtLogin)
         }
         Task {
+            // The registry swaps engines only when no transcription runs, and warms a new active one.
             await registry.update(config: new)
             await pipeline.update(config: new)
-            if new.engine != old.engine { await prepareEngine() }
+            await refreshEngines()
             if new.history.enabled != old.history.enabled || new.history.databaseURL != old.history.databaseURL {
                 await connectDatabase()
             }

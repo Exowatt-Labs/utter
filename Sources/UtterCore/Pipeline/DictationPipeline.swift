@@ -183,11 +183,9 @@ public actor DictationPipeline {
         let corrected = clock()
 
         if config.cleanup.enabled {
-            // Cleanup is a nicety: on any failure the corrected text stands.
-            if let cleaned = try? await LLMCleanup(config: config.cleanup).clean(text),
-               !cleaned.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                text = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
-            }
+            // Returns the corrected text unchanged on any failure.
+            let cleaned = await LLMCleanup(config: config.cleanup).clean(text).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cleaned.isEmpty { text = cleaned }
         }
         let cleaned = clock()
 
@@ -230,7 +228,7 @@ public actor DictationPipeline {
     public static func modelName(_ engine: String, _ config: Config) -> String {
         switch engine {
         case "whisper": return config.engine.whisper.model
-        case "parakeet": return "parakeet-tdt-0.6b-v3"
+        case "parakeet": return ParakeetEngine.modelName
         case "openai": return config.engine.openai.model
         default: return ""
         }
