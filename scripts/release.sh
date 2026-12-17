@@ -61,7 +61,9 @@ tap() {
   if ! final; then echo "release: $tag is a rehearsal tag: tap unchanged"; return; fi
   local path=Casks/utter.rb sha current
   bash scripts/render-cask.sh "$version" > dist/utter.rb
+  # On a 404 gh prints the error body to stdout, so keep only a real blob sha.
   sha=$(gh api "repos/$tap_repo/contents/$path" -q .sha 2>/dev/null || true)
+  [[ $sha =~ ^[0-9a-f]{40}$ ]] || sha=""
   if [ -n "$sha" ]; then
     current=$(gh api "repos/$tap_repo/contents/$path" -q .content | base64 -d)
     if [ "$current" = "$(cat dist/utter.rb)" ]; then

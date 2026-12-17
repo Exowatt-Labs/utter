@@ -76,8 +76,9 @@ embed() { # @rpath/<name> -> copied into Contents/Frameworks
     if [ -e "$dir/$top" ]; then src="$dir/$top"; break; fi
   done
   [ -n "$src" ] || die "cannot find @rpath/$name to embed"
+  [ ! -e "$app/Contents/Frameworks/$top" ] || return 0
   mkdir -p "$app/Contents/Frameworks"
-  [ -e "$app/Contents/Frameworks/$top" ] || ditto "$src" "$app/Contents/Frameworks/$top"
+  ditto "$src" "$app/Contents/Frameworks/$top"
   echo "build-app: embedded $top"
 }
 for exe in "$app/Contents/MacOS/"*; do
