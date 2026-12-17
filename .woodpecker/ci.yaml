@@ -1,0 +1,21 @@
+# CI on the macOS agent (Apple silicon): build and test every push to main, or on demand.
+# Never on pull_request: the Mac only runs code pushed by people with write access to this repo.
+# The Postgres tests are skipped (no database on the agent). Script: scripts/ci.sh.
+labels:
+  platform: darwin/arm64
+  tier: macos
+when:
+  - event: push
+    branch: main
+  - event: manual
+steps:
+  - name: build
+    image: bash
+    commands:
+      - bash scripts/ci.sh build
+  - name: test
+    image: bash
+    environment:
+      UTTER_SKIP_DB_TESTS: "1"
+    commands:
+      - bash scripts/ci.sh test

@@ -1,0 +1,42 @@
+cask "utter" do
+  version "__VERSION__"
+  sha256 "__SHA256__"
+
+  url "https://github.com/Exowatt-Labs/utter/releases/download/v#{version}/Utter-#{version}-arm64.zip"
+  name "Utter"
+  desc "Menu bar dictation with an agent-editable dictionary and local history"
+  homepage "https://github.com/Exowatt-Labs/utter"
+
+  livecheck do
+    url :url
+    strategy :github_latest
+  end
+
+  depends_on arch: :arm64
+  depends_on macos: :sonoma
+
+  app "Utter.app"
+  binary "#{appdir}/Utter.app/Contents/MacOS/utter"
+
+  uninstall quit: "com.exowatt.utter"
+
+  zap trash: [
+    "~/.config/utter",
+    "~/Library/Application Support/Utter",
+    "~/Library/Caches/com.exowatt.utter",
+    "~/Library/HTTPStorages/com.exowatt.utter",
+    "~/Library/Preferences/com.exowatt.utter.plist",
+    "~/Library/Saved Application State/com.exowatt.utter.savedState",
+  ]
+
+  caveats <<~EOS
+    Utter needs three permissions in System Settings > Privacy & Security:
+    Microphone, Accessibility and Input Monitoring. It walks you through them on first launch.
+
+    History is kept in a local PostgreSQL database. If you don't have one:
+      brew install postgresql@18 && brew services start postgresql@18
+
+    To check permissions, the database and the speech model:
+      utter doctor
+  EOS
+end

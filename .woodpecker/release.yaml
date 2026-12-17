@@ -1,0 +1,50 @@
+# Release on the macOS agent (Apple silicon) when a v* tag is pushed. Only people with write
+# access can push tags; this never runs for pull requests.
+#
+#   vMAJOR.MINOR.PATCH         build, sign + notarize, GitHub release, Homebrew tap
+#   vMAJOR.MINOR.PATCH-<any>   rehearsal: build, sign + notarize; publishes nothing
+#
+# Same steps as `scripts/release.sh <tag>` on a Mac. Secrets go only to the step that uses them.
+# Notarization can take long: the repo's pipeline timeout is raised to match. docs/releasing.md.
+labels:
+  platform: darwin/arm64
+  tier: macos
+when:
+  - event: tag
+    ref: refs/tags/v*
+steps:
+  - name: build
+    image: bash
+    commands:
+      - bash scripts/release.sh "$${CI_COMMIT_TAG}" build
+  - name: sign
+    image: bash
+    environment:
+      EXO_MACSIGN_P12_BASE64:
+        from_secret: exo_macsign_p12_base64
+      EXO_MACSIGN_P12_PASSWORD:
+        from_secret: exo_macsign_p12_password
+      EXO_MACSIGN_ASC_KEY_P8_BASE64:
+        from_secret: exo_macsign_asc_key_p8_base64
+      EXO_MACSIGN_ASC_KEY_ID:
+        from_secret: exo_macsign_asc_key_id
+      EXO_MACSIGN_ASC_ISSUER:
+        from_secret: exo_macsign_asc_issuer
+      EXO_MACSIGN_TEAM_ID:
+        from_secret: exo_macsign_team_id
+    commands:
+      - bash scripts/release.sh "$${CI_COMMIT_TAG}" sign
+  - name: publish
+    image: bash
+    environment:
+      GH_TOKEN:
+        from_secret: github_release_token
+    commands:
+      - bash scripts/release.sh "$${CI_COMMIT_TAG}" publish
+  - name: tap
+    image: bash
+    environment:
+      GH_TOKEN:
+        from_secret: github_release_token
+    commands:
+      - bash scripts/release.sh "$${CI_COMMIT_TAG}" tap
