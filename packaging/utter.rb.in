@@ -26,7 +26,13 @@ cask "utter" do
     Kernel.system("/usr/bin/open", "-a", "#{appdir}/Utter.app", out: File::NULL, err: File::NULL)
   end
 
-  uninstall quit: "com.exowatt.utter"
+  # Quitting the app stops Utter's own Postgres; this also stops one the CLI started.
+  uninstall quit:   "com.exowatt.utter",
+            script: {
+              executable:   "#{HOMEBREW_PREFIX}/opt/postgresql@18/bin/pg_ctl",
+              args:         ["-D", "#{Dir.home}/Library/Application Support/Utter/Postgres/data", "-m", "fast", "-w", "stop"],
+              must_succeed: false,
+            }
 
   zap trash: [
     "~/.config/utter",
