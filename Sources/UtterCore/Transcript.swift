@@ -63,7 +63,7 @@ public struct Transcript: Codable, Sendable, Identifiable, Equatable {
 /// One replacement the corrector (or the user) made in a transcript.
 public struct Correction: Codable, Sendable, Equatable, Hashable {
     public enum Kind: String, Codable, Sendable, CaseIterable {
-        /// `casing`: a dictionary term's own capitalization put back ("optmem" -> OptMem).
+        /// `casing`: a dictionary term's own capitalization put back ("novadb" -> NovaDB).
         case alias, phonetic, command, manual, casing
     }
 

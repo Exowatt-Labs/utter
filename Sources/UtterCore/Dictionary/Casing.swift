@@ -2,9 +2,9 @@
 // identical to the original (DictionaryParityTests).
 //
 // Puts a dictionary term's own capitalization back when the engine wrote the right word in the
-// wrong case: "optmem" -> OptMem, "/Deploy-App" -> /deploy-app. Only for terms whose spelling says
+// wrong case: "novadb" -> NovaDB, "/Deploy-App" -> /deploy-app. Only for terms whose spelling says
 // the case matters:
-//   - capitals inside the word or phrase (OptMem, iMessage, Claude Code),
+//   - capitals inside the word or phrase (NovaDB, iMessage, Night Owl),
 //   - all caps (AWS), unless the word is everyday English (a term "IT" never turns "it" into "IT"),
 //   - slash commands,
 //   - anything else that is not a common English word (Zorblex).

@@ -144,7 +144,7 @@ public actor DictionaryStore {
     private static func find(_ nameOrId: String, on connection: PostgresConnection) async throws -> DictionaryTerm? {
         let name = clean(nameOrId)
         let id = UUID(uuidString: name)
-        // Exact spelling wins over a case-insensitive match, so "Jev" and "jev" can coexist.
+        // Exact spelling wins over a case-insensitive match, so "Nova" and "nova" can coexist.
         return try await decode(connection.query("""
             SELECT \(unescaped: columns) FROM dictionary_terms
             WHERE id = \(id) OR canonical = \(name) OR lower(canonical) = lower(\(name))
