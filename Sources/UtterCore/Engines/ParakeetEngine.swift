@@ -10,7 +10,7 @@ import Foundation
 /// many proper nouns, but sometimes emitted a term in lower case or hyphenated ("acme-corp" for a
 /// camel-case "AcmeCorp"). We keep FluidAudio's output as is: the corrector that runs next restores
 /// the canonical spelling of known terms.
-public actor ParakeetEngine: STTEngine {
+public actor ParakeetEngine: TimedSTTEngine {
     public nonisolated let id = "parakeet"
     public nonisolated let config: Config.Engine.Parakeet
     /// `<models>/parakeet-tdt-0.6b-v3`. FluidAudio resolves `<parent>/<repo folder>` itself, so the
@@ -49,6 +49,26 @@ public actor ParakeetEngine: STTEngine {
     }
 
     public func transcribe(_ audio: AudioBuffer16k, prompt: PromptHints) async throws -> String {
+        try await run(audio, prompt: prompt).text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Text plus word timings, grouped from FluidAudio's TDT token timings (SentencePiece pieces
+    /// joined on their word-boundary marker). Times are seconds from the start of `audio`; padding
+    /// a short clip only adds silence at the end, so it does not shift them.
+    public func transcribeTimed(_ audio: AudioBuffer16k, prompt: PromptHints) async throws -> TimedTranscription {
+        let result = try await run(audio, prompt: prompt)
+        let text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let words = Self.words(from: result.tokenTimings ?? [])
+        return TimedTranscription(text: text, words: words)
+    }
+
+    /// FluidAudio's token timings grouped into words. A piece without a boundary marker continues
+    /// the current word (sub-words and trailing punctuation).
+    static func words(from tokens: [TokenTiming]) -> [TimedWord] {
+        buildWordTimings(from: tokens).map { TimedWord(text: $0.word, start: $0.startTime, end: $0.endTime) }
+    }
+
+    private func run(_ audio: AudioBuffer16k, prompt: PromptHints) async throws -> ASRResult {
         let mgr = try await loadedManager()
         let terms = config.useVocabulary ? prompt.terms : []
         if terms != vocabulary {
@@ -61,8 +81,7 @@ public actor ParakeetEngine: STTEngine {
         let minimum = ASRConstants.minimumRequiredSamples(forSampleRate: AudioBuffer16k.sampleRate)
         if samples.count < minimum { samples += [Float](repeating: 0, count: minimum - samples.count) }
         var state = TdtDecoderState.make(decoderLayers: await mgr.decoderLayerCount)
-        let result = try await mgr.transcribe(samples, decoderState: &state)
-        return result.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return try await mgr.transcribe(samples, decoderState: &state)
     }
 
     /// Downloads (and Neural-Engine-compiles) the model without keeping it loaded.
