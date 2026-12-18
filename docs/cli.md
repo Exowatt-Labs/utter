@@ -42,7 +42,7 @@ it try to start Homebrew Postgres once if it is down, and exit 4 if it is still 
 | `history search <words> [same options]` | Full-text search (English stemming) over the final text. |
 | `history get <id>` | One transcript: time, app, engine, what was heard, which fixes applied, the text. |
 | `history delete <id>` | Delete one transcript for good. |
-| `history export [--format jsonl\|md] [--since] [--until] [-o file]` | JSON lines (one transcript per line, times with the US Eastern offset) or Markdown grouped by day. Files are written 0600. |
+| `history export [--format jsonl\|md] [--since] [--until] [--output file]` | JSON lines (one transcript per line, times with the US Eastern offset) or Markdown grouped by day. Files are written 0600. |
 
 `--since` and `--until` take `2026-12-17`, `2026-12-17T09:30`, a full ISO 8601 time with offset,
 a relative age (`30m`, `24h`, `7d`, `2w`), or `today` / `yesterday`. Dates and times without an
@@ -59,7 +59,7 @@ list` prints.
 | `dict remove <term>` | Remove a term and its heard-as spellings. |
 | `dict test <text>` | Run the corrector on some text and show which rules fired (alias, phonetic, command, casing). Saves nothing. |
 | `dict import <file\|->` | Merge terms from JSON: `[{"canonical": "kubectl", "heardAs": ["cube control"], "kind": "word"}]`. `heardAs` and `kind` are optional. |
-| `dict export [-o file]` | The same format, sorted. It is always JSON, with or without `--json`. |
+| `dict export [--output file]` | The same format, sorted. It is always JSON, with or without `--json`. |
 
 The dictionary works at two points: its terms bias the speech engine (the Whisper prompt, the
 Parakeet vocabulary, the OpenAI `prompt` field), then the corrector rewrites what was heard. See
