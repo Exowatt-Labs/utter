@@ -123,9 +123,12 @@ with `utter config set history.retentionDays 30` and `history.maxBytes`.
 Backup and restore:
 
 ```sh
-utter db backup ~/Backups/utter.dump        # pg_dump -Fc
-pg_restore --clean --if-exists -d utter ~/Backups/utter.dump
+utter db backup ~/Backups/utter.dump        # pg_dump -Fc; prints the matching restore command
+"$(brew --prefix postgresql@18)/bin/pg_restore" --clean --if-exists -d utter ~/Backups/utter.dump
 ```
+
+Restore with the `pg_restore` from the same PostgreSQL as the server: an older one first on your
+`PATH` can't read the dump.
 
 ## Configuration
 

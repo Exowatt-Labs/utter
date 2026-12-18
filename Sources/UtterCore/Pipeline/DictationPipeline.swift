@@ -203,7 +203,7 @@ public actor DictationPipeline {
         }
     }
 
-    static func peak(_ samples: [Float]) -> Float {
+    public static func peak(_ samples: [Float]) -> Float {
         samples.reduce(0) { max($0, abs($1)) }
     }
 

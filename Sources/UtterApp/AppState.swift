@@ -183,12 +183,13 @@ final class AppState: ObservableObject {
             await connectDatabase()
             if databaseState == "ready" { await pipeline.reloadDictionary() }
         }
-        Task {
+        let registry = self.registry
+        Task { [weak self] in
             await registry.setProgressHandler { progress in
-                Task { @MainActor [weak self] in self?.engineProgressed(progress) }
+                Task { @MainActor in self?.engineProgressed(progress) }
             }
             await registry.warm()
-            await refreshEngines()
+            await self?.refreshEngines()
         }
         maintenance = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.maintain() }
@@ -532,6 +533,10 @@ final class AppState: ObservableObject {
             }
             return .success(DictationResult(outcome: out, inserted: inserted))
         } catch {
+            if case DictationError.noSpeech = error {
+                // Says why nothing was typed: too short, or the microphone heard silence.
+                Log.info(String(format: "dictation: no speech (%d ms audio, peak %.4f)", audio.durationMs, DictationPipeline.peak(audio.samples)))
+            }
             if state != .recording {
                 if case DictationError.noSpeech = error { pill?.hide() } else { pill?.flash("Transcription failed: \(Self.short(error))") }
             }

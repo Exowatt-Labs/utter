@@ -1,6 +1,6 @@
 import Foundation
 
-/// `pg_dump -Fc` of the `utter` database (restore with `pg_restore -d utter <file>`).
+/// `pg_dump -Fc` of the `utter` database (restore with `restoreCommand`).
 public enum Backup {
     /// Homebrew's postgresql@18 pg_dump first (it matches the server Utter uses), then PATH.
     public static func pgDumpPath() -> String? {
@@ -9,6 +9,15 @@ public enum Backup {
         candidates += path.split(separator: ":").map { "\($0)/pg_dump" }
         candidates += ["/opt/homebrew/bin/pg_dump", "/usr/local/bin/pg_dump"]
         return candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    /// The command that restores `dump` into the database: the `pg_restore` next to the `pg_dump` that wrote it
+    /// (an older one on PATH can't read a newer dump).
+    public static func restoreCommand(databaseURL: String, dump: URL) -> String {
+        let tool = pgDumpPath().map { ($0 as NSString).deletingLastPathComponent + "/pg_restore" } ?? "pg_restore"
+        let database = (try? DatabaseLocation(url: databaseURL).database) ?? "utter"
+        let quote = { (s: String) in s.contains(where: { " '\"$\\".contains($0) }) ? "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" : s }
+        return "\(quote(tool)) --clean --if-exists -d \(quote(database)) \(quote(dump.path))"
     }
 
     /// Writes the dump to `path` (default: `utter-<ET timestamp>.dump` in the current directory) and returns it.

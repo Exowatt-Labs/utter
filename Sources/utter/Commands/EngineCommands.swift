@@ -142,7 +142,7 @@ struct DBBackup: UtterCommand {
 
   func execute() async throws {
     let r = try await withService { try await $0.backup(to: path) }
-    try Out.emit(r, json: output.json) { "wrote \(r.path) (\(Fmt.bytes(r.bytes)))" }
+    try Out.emit(r, json: output.json) { "wrote \(r.path) (\(Fmt.bytes(r.bytes)))\nrestore with: \(r.restore)" }
   }
 }
 

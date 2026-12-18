@@ -109,7 +109,7 @@ actor UtterService {
     let target = path.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
     let url = try await Backup.run(databaseURL: c.history.databaseURL, to: target)
     let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0
-    return BackupResult(path: url.path, bytes: size)
+    return BackupResult(path: url.path, bytes: size, restore: Backup.restoreCommand(databaseURL: c.history.databaseURL, dump: url))
   }
 
   // MARK: - History

@@ -170,6 +170,8 @@ struct PruneResult: Codable, Sendable {
 struct BackupResult: Codable, Sendable {
   var path: String
   var bytes: Int64
+  /// The command that restores it (the pg_restore matching the pg_dump used).
+  var restore: String
 }
 
 struct MigrateResult: Codable, Sendable {

@@ -259,7 +259,24 @@ struct StorePostgresTests {
             #expect(head == Data("PGDMP".utf8)) // custom-format archive magic
             let mode = try FileManager.default.attributesOfItem(atPath: out.path)[.posixPermissions] as? Int
             #expect(mode == 0o600)
+
+            // The restore command uses the pg_restore next to that pg_dump, and it reads the archive back.
+            let restore = Backup.restoreCommand(databaseURL: StoreTestDB.url, dump: out)
+            let tool = (Backup.pgDumpPath()! as NSString).deletingLastPathComponent + "/pg_restore"
+            #expect(restore == "\(tool) --clean --if-exists -d \(StoreTestDB.name) \(out.path)")
+            let list = Process()
+            list.executableURL = URL(fileURLWithPath: tool)
+            list.arguments = ["-l", out.path]
+            list.standardOutput = FileHandle.nullDevice
+            try list.run()
+            list.waitUntilExit()
+            #expect(list.terminationStatus == 0)
         }
+    }
+
+    @Test func restoreCommandQuotesPathsWithSpaces() {
+        let cmd = Backup.restoreCommand(databaseURL: "postgres://localhost:5432/utter", dump: URL(fileURLWithPath: "/tmp/my backups/u.dump"))
+        #expect(cmd.hasSuffix(" --clean --if-exists -d utter '/tmp/my backups/u.dump'"))
     }
 
     @Test func historyServiceRecordsAndFixesLast() async throws {

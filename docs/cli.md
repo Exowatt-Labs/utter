@@ -99,7 +99,7 @@ are a modifier alone (`right_option`, `left_option`, `right_command`, `fn`, `rig
 | `db status` | Reachable or not, size, number of transcripts, oldest and newest, schema version, spool lines. Never starts the server. Exit 4 when unreachable. |
 | `db migrate` | Create the database if needed and run migrations. |
 | `db prune` | Apply retention now: delete transcripts older than `history.retentionDays`, then the oldest until the database is under `history.maxBytes`. The app also prunes at launch and hourly. |
-| `db backup [path]` | `pg_dump -Fc` to `path` (default: a dated file in the current directory). |
+| `db backup [path]` | `pg_dump -Fc` to `path` (default: a dated file in the current directory), 0600. Prints the restore command, which uses the `pg_restore` from the same PostgreSQL as the `pg_dump`. |
 
 ### Doctor
 
@@ -154,7 +154,7 @@ The shapes, by command:
 | `transcribe` | `{path, engine, model, rawText, finalText, corrections, audioMs, latencyMs}` |
 | `db status` | `{enabled, status: {reachable, error?, database, databaseBytes?, rowCount?, oldest?, newest?, schemaVersion?, spoolLines}}` |
 | `db prune` | `{retentionDays, maxBytes, deletedRows, deletedByAge, deletedBySize, databaseBytes, vacuumed}` |
-| `db backup` | `{path, bytes}` |
+| `db backup` | `{path, bytes, restore}` |
 | `db migrate` | `{database, schemaVersion, applied}` |
 | `doctor` | `{ok, checks: [{name, state: ok\|warn\|fail\|fixed\|skipped, detail, fix?}]}` |
 | `version` | `{version}` |
