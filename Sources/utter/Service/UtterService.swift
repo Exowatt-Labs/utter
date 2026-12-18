@@ -302,6 +302,8 @@ actor UtterService {
     let source = try from.map { try existingPath($0, directoryOK: id == "parakeet") }
     let registry = EngineRegistry(config: c, progress: progress)
     try await registry.download(id, from: source)
+    // The running app loads the new model now, not at the next dictation.
+    _ = pingReload()
     let model = await registry.model(of: id)
     let path = id == "whisper" ? ModelManager().whisperModelURL(model).path : nil
     return EngineDownload(engine: id, model: model, path: path, message: "\(id) \(model) is installed")

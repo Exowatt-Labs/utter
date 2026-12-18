@@ -559,6 +559,8 @@ final class AppState: ObservableObject {
             return .success(status: await status())
         case .reload:
             let ok = reloadConfig()
+            // A model installed from the CLI since launch: load it now (a no-op when ready).
+            await registry.warm()
             await pipeline.reloadDictionary()
             let n = await pipeline.termCount
             return ok ? .success(message: "reloaded config and \(n) dictionary terms") : .failure(lastError ?? "invalid config")
