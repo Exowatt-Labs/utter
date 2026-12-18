@@ -16,7 +16,8 @@ import Testing
       "insert": {"method": "paste", "restoreClipboard": true, "restoreDelayMs": 400},
       "history": {"enabled": true, "databaseURL": "postgres://localhost:5432/utter", "retentionDays": 18, "maxBytes": 10737418240},
       "ui": {"showPill": true, "sounds": false, "launchAtLogin": true},
-      "live": {"enabled": true, "typing": true, "preview": true, "intervalMs": 250}
+      "live": {"enabled": true, "typing": true, "preview": true, "intervalMs": 250},
+      "audio": {"inputDevice": ""}
     }
     """
 
@@ -149,7 +150,7 @@ import Testing
         #expect(c == before, "a failed set leaves the config unchanged")
 
         #expect(Config.keys.contains("engine.openai.timeoutSeconds"))
-        #expect(Config.keys.count == 35)
+        #expect(Config.keys.count == 36)
     }
 
     @Test func saveIsAtomicAndPrivate() throws {

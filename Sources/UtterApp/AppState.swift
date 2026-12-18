@@ -104,6 +104,7 @@ final class AppState: ObservableObject {
         }
         self.options = options
         self.config = loaded
+        AudioInputs.preference = loaded.audio.inputDevice
         self.registry = EngineRegistry(config: loaded)
         self.history = HistoryService(config: loaded)
         self.liveHistory = LiveHistory(history)
@@ -412,6 +413,12 @@ final class AppState: ObservableObject {
             }
         }
         pill?.enabled = new.ui.showPill
+        if new.audio.inputDevice != old.audio.inputDevice {
+            AudioInputs.preference = new.audio.inputDevice
+            Log.info("microphone is now \(AudioInputs.describe(new.audio.inputDevice))")
+            // Rebuild the idle input unit for it now, not on the next press.
+            if state == .idle { capture?.prewarm() }
+        }
         if new.ui.launchAtLogin != old.ui.launchAtLogin, !options.headless {
             LoginItem.sync(enabled: new.ui.launchAtLogin)
         }
@@ -750,7 +757,8 @@ final class AppState: ObservableObject {
                 microphone: perms.microphone.rawValue,
                 accessibility: perms.accessibility.rawValue,
                 inputMonitoring: perms.inputMonitoring.rawValue
-            )
+            ),
+            microphone: AudioInputs.describe(config.audio.inputDevice)
         )
     }
 

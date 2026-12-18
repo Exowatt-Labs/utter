@@ -279,6 +279,35 @@ actor UtterService {
     }
   }
 
+  // MARK: - Microphones
+
+  nonisolated func microphones() throws -> MicrophoneList {
+    let chosen = try config().audio.inputDevice
+    let devices = AudioInputs.list()
+    let r = AudioInputs.resolve(chosen, devices: devices)
+    return MicrophoneList(chosen: chosen, using: r.device?.name, chosenMissing: r.chosenMissing, microphones: devices)
+  }
+
+  /// `default` (or "") follows the system default input; anything else must match a connected
+  /// microphone (UID, name, or part of a name) and is saved as its full name.
+  nonisolated func setMicrophone(_ wanted: String) throws -> MicrophoneChange {
+    let devices = AudioInputs.list()
+    let value: String
+    if AudioInputs.isDefault(wanted) {
+      value = ""
+    } else if let d = AudioInputs.match(wanted, in: devices) {
+      value = d.name
+    } else {
+      let names = devices.map { "\"\($0.name)\"" }.joined(separator: ", ")
+      throw CLIError(.notFound, "no microphone matches \"\(wanted)\"; connected: \(names.isEmpty ? "none" : names), or default")
+    }
+    let change = try setConfig(key: "audio.inputDevice", value: .string(value))
+    let previous: String
+    if case .string(let s) = change.previous { previous = s } else { previous = "" }
+    return MicrophoneChange(chosen: value, previous: previous, using: AudioInputs.resolve(value, devices: devices).device?.name,
+                            appReloaded: change.appReloaded)
+  }
+
   // MARK: - Engines
 
   func engines() async throws -> EngineList {

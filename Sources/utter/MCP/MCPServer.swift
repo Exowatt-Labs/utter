@@ -95,6 +95,10 @@ enum MCPServer {
       return try .from(await s.engines())
     case "set_engine":
       return try .from(await s.setEngine(try a.required("engine")))
+    case "list_microphones":
+      return try .from(s.microphones())
+    case "set_microphone":
+      return try .from(s.setMicrophone(try a.required("microphone")))
     case "transcribe_file":
       return try .from(await s.transcribe(path: try a.required("path"), engine: nil))
     case "prune_history":

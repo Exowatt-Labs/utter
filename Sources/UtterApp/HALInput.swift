@@ -9,7 +9,8 @@ import Foundation
 /// Capture through a Core Audio AUHAL input unit (#52), without
 /// `AVAudioEngine`'s graph on top.
 ///
-/// Per press the unit is bound to the default input, set to deliver Float32
+/// Per press the unit is bound to the chosen input (`audio.inputDevice`, else
+/// the system default), set to deliver Float32
 /// at the device's own rate, and started; `AudioCapture` converts to 16 kHz.
 /// On release it is stopped and, unless `keepsPrepared`, disposed.
 ///
@@ -153,6 +154,8 @@ final class HALInput: CaptureInput, @unchecked Sendable {
             self.built = device
             self.delivering = InputDevice(sampleRate: format.sampleRate, channels: format.channelCount, id: device.id)
             self.stale = false
+            Log.info(String(format: "capture: input is %@ (%.0f Hz × %u)",
+                            InputDevice.name(of: device.id) ?? "device \(device.id)", format.sampleRate, format.channelCount))
             let control = self.control
             self.watcher = DeviceWatcher(device: device.id) { [weak self] in
                 control.async { self?.inputChanged() }
@@ -396,6 +399,7 @@ private let halInputCallback: AURenderCallback = { refCon, flags, timestamp, bus
 final class DeviceWatcher {
     /// A fresh read of the input a unit was built for.
     struct Snapshot: Equatable {
+        /// The input capture would bind now (the chosen microphone, else the default).
         var defaultInput: AudioDeviceID?
         var isAlive: Bool
         var device: InputDevice
@@ -408,6 +412,8 @@ final class DeviceWatcher {
         let block: AudioObjectPropertyListenerBlock = { _, _ in changed() }
         let system = AudioObjectID(kAudioObjectSystemObject)
         add(system, kAudioHardwarePropertyDefaultInputDevice, kAudioObjectPropertyScopeGlobal, block)
+        // A chosen microphone plugged back in (or another one coming and going).
+        add(system, kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal, block)
         add(device, kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, block)
         add(device, kAudioDevicePropertyStreamConfiguration, kAudioDevicePropertyScopeInput, block)
         add(device, kAudioDevicePropertyDeviceIsAlive, kAudioObjectPropertyScopeGlobal, block)
@@ -435,7 +441,7 @@ final class DeviceWatcher {
     /// Reads the default input and `id`'s presence, rate and channels now.
     static func snapshot(of id: AudioDeviceID) -> Snapshot {
         Snapshot(
-            defaultInput: InputDevice.defaultInputID(),
+            defaultInput: InputDevice.selectedInputID(),
             isAlive: isAlive(id),
             device: InputDevice(
                 sampleRate: InputDevice.nominalSampleRate(id),

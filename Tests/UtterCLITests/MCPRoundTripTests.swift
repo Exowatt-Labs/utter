@@ -8,7 +8,7 @@ import Testing
   static let expectedTools: Set<String> = [
     "status", "get_last_transcript", "search_history", "get_transcript", "delete_transcript", "export_history",
     "list_dictionary", "fix_word", "add_word", "remove_word", "test_correction", "get_config", "set_config",
-    "list_engines", "set_engine", "transcribe_file", "prune_history",
+    "list_engines", "set_engine", "transcribe_file", "prune_history", "list_microphones", "set_microphone",
   ]
 
   @Test func initializeListAndCall() throws {
@@ -63,7 +63,7 @@ import Testing
 
     let all = try server.request(4, "tools/call", ["name": "get_config", "arguments": [String: Any]()])
     let config0 = try #require((all["structuredContent"] as? [String: Any])?["value"] as? [String: Any])
-    #expect(Set(config0.keys) == ["hotkey", "engine", "dictionary", "cleanup", "insert", "history", "ui", "live"])
+    #expect(Set(config0.keys) == ["hotkey", "engine", "dictionary", "cleanup", "insert", "history", "ui", "live", "audio"])
 
     let key = try server.request(5, "tools/call", ["name": "get_config", "arguments": ["key": "hotkey.key"]])
     #expect((key["structuredContent"] as? [String: Any])?["value"] as? String == "right_option")

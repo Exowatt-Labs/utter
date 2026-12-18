@@ -107,11 +107,13 @@ public struct AppStatus: Codable, Sendable, Equatable {
     public var version: String
     public var pid: Int32
     public var permissions: PermissionStatus?
+    /// The microphone being recorded from (`Yeti`, `MacBook Pro Microphone (system default)`).
+    public var microphone: String?
 
     public init(state: DictationState, engine: String, model: String, engineReady: Bool, engineStatus: String? = nil,
                 hotkey: String, mode: Config.Hotkey.Mode, database: String, spooled: Int,
                 version: String = UtterVersion.current, pid: Int32 = ProcessInfo.processInfo.processIdentifier,
-                permissions: PermissionStatus? = nil) {
+                permissions: PermissionStatus? = nil, microphone: String? = nil) {
         self.state = state
         self.engine = engine
         self.model = model
@@ -124,6 +126,7 @@ public struct AppStatus: Codable, Sendable, Equatable {
         self.version = version
         self.pid = pid
         self.permissions = permissions
+        self.microphone = microphone
     }
 }
 

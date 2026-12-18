@@ -11,6 +11,7 @@ public struct Config: Codable, Sendable, Equatable {
     public var history = History()
     public var ui = UI()
     public var live = Live()
+    public var audio = Audio()
 
     public init() {}
 
@@ -114,6 +115,15 @@ public struct Config: Codable, Sendable, Equatable {
         public var preview = true
         /// How often to re-transcribe while recording.
         public var intervalMs = 250
+        public init() {}
+    }
+
+    /// Which microphone to record from.
+    public struct Audio: Codable, Sendable, Equatable {
+        /// Empty for the system default input, or a microphone's name (as `utter mic list` shows
+        /// it) or Core Audio UID. A chosen microphone that is not connected falls back to the
+        /// system default until it is back.
+        public var inputDevice = ""
         public init() {}
     }
 

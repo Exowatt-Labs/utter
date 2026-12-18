@@ -90,6 +90,21 @@ struct SettingsView: View {
                 LabeledContent("Status", value: state.engineStatus)
             }
 
+            Section("Microphone") {
+                Picker("Microphone", selection: $model.draft.audio.inputDevice) {
+                    Text(Self.systemDefaultLabel()).tag("")
+                    ForEach(AudioInputs.list(), id: \.id) { d in
+                        Text(d.name).tag(d.name)
+                    }
+                    if !AudioInputs.isDefault(model.draft.audio.inputDevice),
+                       AudioInputs.match(model.draft.audio.inputDevice, in: AudioInputs.list()) == nil {
+                        Text("\(model.draft.audio.inputDevice) (not connected)").tag(model.draft.audio.inputDevice)
+                    }
+                }
+                Text("A chosen microphone that is unplugged falls back to the system default until it is back.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+
             Section("Dictionary") {
                 Toggle("Correct with my dictionary", isOn: $model.draft.dictionary.enabled)
                 Toggle("Match words that sound alike", isOn: $model.draft.dictionary.phonetic)
@@ -150,6 +165,10 @@ struct SettingsView: View {
             // A change from the CLI or the file shows up here.
             if current != model.draft, model.saveTask == nil { model.draft = current }
         }
+    }
+
+    private static func systemDefaultLabel() -> String {
+        AudioInputs.list().first(where: \.isDefault).map { "System default (\($0.name))" } ?? "System default"
     }
 
     private static var sizes: [Int64] {

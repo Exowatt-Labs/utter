@@ -16,7 +16,7 @@ struct UtterCLI: AsyncParsableCommand {
     version: UtterVersion.current,
     subcommands: [
       Status.self, Start.self, Stop.self, Toggle.self, Cancel.self, Dictate.self, Last.self,
-      History.self, Dict.self, ConfigCommand.self, EngineCommand.self, Transcribe.self, DB.self,
+      History.self, Dict.self, ConfigCommand.self, EngineCommand.self, MicCommand.self, Transcribe.self, DB.self,
       Doctor.self, MCPCommand.self, VersionCommand.self,
     ]
   )

@@ -75,7 +75,9 @@ Check it by hand: `utter mcp` waits for JSON-RPC on stdin; any MCP inspector can
 | `get_config` | `key?` | One dotted key (`hotkey.key`) or the whole config. |
 | `set_config` | `key`, `value` | Set one key; validated before it is written; the app applies it at once. |
 | `list_engines` | | Engines, which is active, whether each is installed or configured. |
-| `set_engine` | `engine` (`whisper`, `parakeet`, `openai`) | Switch the active engine. |
+| `set_engine` | `engine` (`parakeet`, `phonon`, `whisper`, `openai`) | Switch the active engine. |
+| `list_microphones` | | Input devices (name, UID, system default), the chosen one and the one in use. |
+| `set_microphone` | `microphone` (name, part of one, UID, or `default`) | Record from this microphone; the app switches at once. |
 | `transcribe_file` | `path` | Engine plus dictionary on a WAV file; nothing is typed or saved. |
 | `prune_history` | | Apply retention now. |
 

@@ -84,6 +84,13 @@ Unknown keys exit 2 with a "did you mean" hint; invalid values exit 65 and name 
 are a modifier alone (`right_option`, `left_option`, `right_command`, `fn`, `right_control`,
 `right_shift`) or a chord such as `ctrl+opt+space`; modes are `hold`, `toggle` and `hybrid`.
 
+### Microphone
+
+| command | what it does |
+|---|---|
+| `mic list` | Every input device, `*` on the one dictation records from, which is the system default, and what is chosen (`audio.inputDevice`). |
+| `mic use <name\|uid\|default>` | Record from this microphone. Takes a connected device's name, part of one (`yeti`), or its UID, and saves the full name; `default` follows the system default input. Exit 2 when nothing connected matches. An unplugged choice falls back to the system default until it is back. |
+
 ### Engines
 
 | command | what it does |

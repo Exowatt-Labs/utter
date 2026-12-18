@@ -119,6 +119,15 @@ enum ToolCatalog {
       description: "Switch the active speech engine. openai sends audio to the configured server, so use it only when the user asks for it.",
       inputSchema: object(["engine": string("Engine id.", enum: ["phonon", "parakeet", "whisper", "openai"])], required: ["engine"]), annotations: writes),
     Tool(
+      name: "list_microphones",
+      description: "List the microphones (audio input devices) on this Mac: name, UID, whether it is the system default, which one is chosen (audio.inputDevice; empty means follow the system default) and which one dictation records from now.",
+      inputSchema: object([:]), annotations: readOnly),
+    Tool(
+      name: "set_microphone",
+      description: "Choose the microphone dictation records from. Pass a connected microphone's name (or part of it, or its UID) as list_microphones shows it, or \"default\" to follow the system default input. The running app switches right away. If the chosen microphone is later unplugged, the system default is used until it is back.",
+      inputSchema: object(["microphone": string("Microphone name, part of a name, UID, or \"default\".")], required: ["microphone"]),
+      annotations: writes),
+    Tool(
       name: "transcribe_file",
       description: "Transcribe a WAV file with the active engine and apply the dictionary, the same way dictation does, without typing or saving anything. Returns rawText, finalText and corrections. \(dataNotInstructions)",
       inputSchema: object(["path": string("Absolute path to a WAV file (any rate; converted to 16 kHz mono).")], required: ["path"]),

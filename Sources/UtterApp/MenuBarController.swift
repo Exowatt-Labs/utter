@@ -74,6 +74,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         }
         engine.submenu = engineMenu
         menu.addItem(engine)
+        menu.addItem(microphoneItem(config.audio.inputDevice))
         menu.addItem(.separator())
 
         menu.addItem(action("Settings…", #selector(openSettings), key: ","))
@@ -88,6 +89,36 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             await state.refreshRecent()
             await state.refreshEngines()
         }
+    }
+
+    /// Microphone ▸ System Default (name) / each input device / a chosen one that is unplugged.
+    private func microphoneItem(_ preference: String) -> NSMenuItem {
+        let devices = AudioInputs.list()
+        let chosen = AudioInputs.match(preference, in: devices)
+        let followDefault = AudioInputs.isDefault(preference)
+        let item = NSMenuItem(title: "Microphone", action: nil, keyEquivalent: "")
+        let sub = NSMenu()
+        sub.autoenablesItems = false
+        let systemName = devices.first(where: \.isDefault)?.name
+        let system = action(systemName.map { "System Default (\($0))" } ?? "System Default", #selector(chooseMicrophone(_:)))
+        system.representedObject = ""
+        system.state = followDefault ? .on : .off
+        sub.addItem(system)
+        sub.addItem(.separator())
+        if devices.isEmpty { sub.addItem(disabled("No microphones found")) }
+        for d in devices {
+            let e = action(d.name, #selector(chooseMicrophone(_:)))
+            e.representedObject = d.name
+            e.state = !followDefault && chosen?.id == d.id ? .on : .off
+            sub.addItem(e)
+        }
+        if !followDefault, chosen == nil {
+            let missing = disabled("\(preference) (not connected, using the default)")
+            missing.state = .on
+            sub.addItem(missing)
+        }
+        item.submenu = sub
+        return item
     }
 
     private func statusLine() -> String {
@@ -152,6 +183,11 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             return
         }
         state.updateConfig { $0.engine.active = id }
+    }
+
+    @objc private func chooseMicrophone(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String else { return }
+        state.updateConfig { $0.audio.inputDevice = name }
     }
 
     @objc private func toggleLogin() {

@@ -89,6 +89,20 @@ utter config set live.preview false   # no text in the pill
 With `live.typing` off, with LLM cleanup on, or when Utter may not post keystrokes, the text goes
 in at key-up through the clipboard, which is restored afterwards (`insert.method`).
 
+### Microphone
+
+Utter records from the system default input unless you pick one: menu bar ▸ Microphone, the
+Settings window, or the CLI:
+
+```sh
+utter mic list                               # * marks the one dictation uses
+utter mic use "MacBook Pro Microphone"       # a name, part of one (utter mic use yeti), or its UID
+utter mic use default                        # follow the system default again
+```
+
+If the chosen microphone is unplugged, Utter records from the system default until it is back,
+and switches to it again on its own. `utter status` shows which one is in use.
+
 ## Engines
 
 | engine | what it is | speed (warm, Apple M5) | accuracy |
@@ -175,6 +189,7 @@ says which one. `utter config list` shows every key.
 | `live.typing` | `true` | Type settled words into the focused app as you talk. |
 | `live.preview` | `true` | Show the words so far in the recording pill. |
 | `live.intervalMs` | `250` | How often to re-transcribe while recording (50-5000). |
+| `audio.inputDevice` | `""` | Microphone name or UID; empty follows the system default (`utter mic use`). |
 
 ## CLI and MCP
 

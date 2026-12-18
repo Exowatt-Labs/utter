@@ -3,9 +3,10 @@
 
 import CoreAudio
 import Foundation
+import UtterCore
 
-/// The default input device as Core Audio reports it, read before any
-/// capture path touches it.
+/// The input device to record from (`audio.inputDevice`, else the system
+/// default) as Core Audio reports it, read before any capture path touches it.
 ///
 /// With no input device, or one that reports 0 Hz or 0 channels,
 /// `AVAudioEngine` raises an Objective-C exception on `installTap` or
@@ -17,10 +18,11 @@ struct InputDevice: Equatable {
     /// The Core Audio device, or `kAudioObjectUnknown` when not read from one.
     var id: AudioDeviceID = kAudioObjectUnknown
 
-    /// The current default input. Throws `CaptureError.noInputDevice` if there
-    /// is none, or `.invalidInputFormat` if it cannot be recorded.
+    /// The chosen microphone (`AudioInputs.preference`) if it is connected,
+    /// else the current default input. Throws `CaptureError.noInputDevice` if
+    /// there is none, or `.invalidInputFormat` if it cannot be recorded.
     static func current() throws -> InputDevice {
-        guard let id = defaultInputID() else { throw CaptureError.noInputDevice }
+        guard let id = selectedInputID() else { throw CaptureError.noInputDevice }
         let device = InputDevice(sampleRate: nominalSampleRate(id), channels: inputChannels(id), id: id)
         try validate(sampleRate: device.sampleRate, channels: device.channels)
         return device
@@ -46,6 +48,12 @@ struct InputDevice: Equatable {
         guard sampleRate > 0, sampleRate.isFinite, channels > 0 else {
             throw CaptureError.invalidInputFormat(sampleRate: sampleRate, channels: channels)
         }
+    }
+
+    /// The device capture binds now: the chosen microphone when connected,
+    /// otherwise the system default input.
+    static func selectedInputID() -> AudioDeviceID? {
+        AudioInputs.selectedID(for: AudioInputs.preference)
     }
 
     static func defaultInputID() -> AudioDeviceID? {

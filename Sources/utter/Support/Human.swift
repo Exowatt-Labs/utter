@@ -43,6 +43,7 @@ enum Human {
       "Utter \(s.version) (pid \(s.pid)): \(s.state.rawValue)",
       "engine       \(s.engine) \(s.model)\(s.engineReady ? "" : " (\(s.engineStatus ?? "loading"))")",
       "hotkey       \(s.hotkey) (\(s.mode.rawValue))",
+      "microphone   \(s.microphone ?? "system default")",
       "history      \(s.database)\(s.spooled > 0 ? ", \(s.spooled) spooled" : "")",
     ]
     if let p = s.permissions {

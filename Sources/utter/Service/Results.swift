@@ -92,6 +92,23 @@ struct ConfigEntry: Codable, Sendable {
   var value: ConfigValue
 }
 
+struct MicrophoneList: Codable, Sendable {
+  /// `audio.inputDevice`: "" for the system default, else a name or UID.
+  var chosen: String
+  /// The microphone dictation records from now.
+  var using: String?
+  /// The chosen one is not connected, so the default is used.
+  var chosenMissing: Bool
+  var microphones: [AudioInput]
+}
+
+struct MicrophoneChange: Codable, Sendable {
+  var chosen: String
+  var previous: String
+  var using: String?
+  var appReloaded: Bool
+}
+
 struct ConfigChange: Codable, Sendable {
   var key: String
   var previous: ConfigValue
