@@ -132,7 +132,10 @@ public final class PhononEngine: TimedSTTEngine, @unchecked Sendable {
     private func loadRest(_ tr: Transcriber) async throws {
         let task: Task<Void, Error> = lock.withLock {
             if let restLoad { return restLoad }
-            let t = Task { try await self.run(on: .global(qos: .userInitiated)) { try tr.preloadAllFunctions() } }
+            let t = Task {
+                try await self.run(on: .global(qos: .userInitiated)) { try tr.preloadAllFunctions() }
+                try await self.run(on: self.queue) { for f in Self.functions.dropFirst() { try Self.warmUp(tr, function: f) } }
+            }
             restLoad = t
             return t
         }
@@ -168,8 +171,16 @@ public final class PhononEngine: TimedSTTEngine, @unchecked Sendable {
         o.singleShotMaxSeconds = Self.singleShotMaxSeconds
         o.progress = { [weak self] phase, _ in self?.loadProgressed(phase) }
         let tr = try Transcriber(bundle: modelDirectory, options: o)
+        try Self.warmUp(tr, function: Self.functions[0])
         lock.withLock { transcriber = tr }
         return tr
+    }
+
+    /// The first prediction on a freshly loaded function costs about 60 ms more than the rest, so
+    /// run one on faint noise (an all-zero buffer is skipped without running the model).
+    static func warmUp(_ tr: Transcriber, function: Int) throws {
+        let n = (function - 1) * AudioBuffer16k.sampleRate
+        _ = try tr.transcribe((0..<n).map { Float($0 % 7 - 3) * 0.0003 })
     }
 
     /// The library's load phases: "compiling", "compiled", "loading enc_5s", "loaded enc_5s", ...
