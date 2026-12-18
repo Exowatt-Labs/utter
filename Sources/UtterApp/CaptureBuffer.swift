@@ -2,11 +2,12 @@
 // Copyright (c) 2026 Humanitas Labs. MIT License; see THIRD_PARTY_NOTICES.md.
 
 import Foundation
+import UtterCore
 
 /// What one recording has captured so far. The audio thread appends to it;
 /// `AudioCapture.stop()` reads it once. It holds no engine, so the rules
 /// about what a stop returns are testable without hardware.
-final class CaptureBuffer: @unchecked Sendable {
+final class CaptureBuffer: LiveAudioSource, @unchecked Sendable {
     /// Counts and timings for one recording. Never audio.
     struct Stats: Equatable {
         /// Tap callbacks that delivered converted audio.
@@ -131,6 +132,19 @@ final class CaptureBuffer: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return stats
+    }
+
+    /// Samples so far, for live dictation (read while the audio thread appends).
+    var sampleCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return samples.count
+    }
+
+    func samples(_ range: Range<Int>) -> [Float] {
+        lock.lock()
+        defer { lock.unlock() }
+        return Array(samples[range.clamped(to: 0..<samples.count)])
     }
 
     /// Ends the recording and returns its samples. If the route changed at

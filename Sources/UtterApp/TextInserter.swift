@@ -98,7 +98,7 @@ final class TextInserter {
         up.post(tap: postLocation)
     }
 
-    private static func focusedElement() -> AXUIElement? {
+    static func focusedElement() -> AXUIElement? {
         let systemWide = AXUIElementCreateSystemWide()
         // Bounds every AX call, so a hung app cannot stall the main thread.
         AXUIElementSetMessagingTimeout(systemWide, messagingTimeout)
@@ -118,7 +118,7 @@ final class TextInserter {
 
     /// The character before the insertion point, so consecutive dictations
     /// get a space between them. Unknown without Accessibility.
-    private static func textBeforeCursor() -> TextBeforeCursor {
+    static func textBeforeCursor() -> TextBeforeCursor {
         guard AXIsProcessTrusted(), let element = focusedElement() else { return .unknown }
         var rangeValue: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &rangeValue) == .success,

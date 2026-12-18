@@ -30,8 +30,10 @@ public struct FixedAudio: LiveAudioSource {
 /// what follows, so a slash command or a multi-word alias heard across passes is still fixed.
 ///
 /// Engines with word timings (`TimedSTTEngine`) cut the audio at the end of the last committed word
-/// and keep one second before the cut as context, whose words are dropped: every pass stays a few
-/// seconds long however long the dictation runs. Engines without timings transcribe from the last
+/// and keep up to three seconds before the cut as context, starting at a pause, whose words are
+/// dropped: every pass stays a few seconds long however long the dictation runs. Words the
+/// engine puts where the audio is quiet are dropped too (models invent words in silence), and
+/// words within half a second of the end of the audio wait for the next pass. Engines without timings transcribe from the last
 /// cut; past `maxWindow` they cut at the last pause (by energy) and commit everything before it.
 ///
 /// On key-up, `finish` runs one last pass over the uncommitted tail and commits all of it.
@@ -44,11 +46,16 @@ public actor LiveTranscriber {
         /// Uncommitted audio is committed by force past this (timed engines), and cut at a pause
         /// past it (the others), so a pass never covers more than about 12 s.
         public var maxWindow = 10.0
-        /// Committed audio kept before the cut (timed engines), so the engine hears the word
-        /// boundary and the sentence in progress.
-        public var context = 1.0
-        /// No word for this long at the end of a pass means a pause: the last word is committed too.
-        public var pause = 0.8
+        /// Committed audio kept before the cut, at most (timed engines), so the engine hears the
+        /// sentence in progress. The window starts at the last pause in it (a model started
+        /// mid-word invents words), else 1.5 s before the cut.
+        public var context = 3.0
+        /// The shortest quiet stretch a window may start in.
+        public var startPause = 0.25
+        /// Words ending this close to the end of the audio are still being heard: not committed.
+        public var edge = 0.5
+        /// A quiet tail this long is a pause: the last words are committed too.
+        public var pause = 0.5
 
         public init(intervalMs: Int = 250) {
             interval = Double(intervalMs) / 1000
@@ -82,6 +89,8 @@ public actor LiveTranscriber {
     private let engine: any STTEngine
     private let timed: (any TimedSTTEngine)?
     private let hints: PromptHints
+    /// The dictionary terms squashed ("devbox"), for `settle`.
+    private let terms: [String]
     private let corrector: Corrector?
     private var source: any LiveAudioSource
     private let onCommit: @Sendable (Commit) -> Void
@@ -89,6 +98,18 @@ public actor LiveTranscriber {
     private let now: @Sendable () -> Double
 
     private static let rate = AudioBuffer16k.sampleRate
+    /// A pass whose audio ends this quiet heard the last word whole.
+    static let releaseQuiet = 0.25
+
+    /// At key-up: the uncommitted words of the last pass, when it ended in a pause and the audio
+    /// since is quiet too; nil when a final pass is needed.
+    private func settledAtRelease() -> [String]? {
+        guard let pass = settledPass else { return nil }
+        let end = source.sampleCount
+        guard end >= pass.end else { return nil }
+        let rest = Silence.frames(source.samples(pass.end..<end)[...])
+        return rest.allSatisfy({ $0 < pass.quiet }) ? previous : nil
+    }
 
     /// Audio before this sample is committed.
     private var cut = 0
@@ -106,6 +127,14 @@ public actor LiveTranscriber {
     private var current: Task<Void, Never>?
     private var stopping = false
     private var cancelled = false
+    /// Key-up was handled; a pass still running must not touch anything.
+    private var finished = false
+    /// The last pass, when it ended in a pause and missed nothing: where its audio ended and its
+    /// quiet level. At key-up with only quiet since, its words are final.
+    private var settledPass: (end: Int, quiet: Float)?
+    /// One line per pass, for tests and tuning.
+    var trace: (@Sendable (String) -> Void)?
+    func setTrace(_ t: (@Sendable (String) -> Void)?) { trace = t }
 
     public init(
         engine: any STTEngine,
@@ -121,6 +150,7 @@ public actor LiveTranscriber {
         self.engineID = engine.id
         self.timed = engine as? any TimedSTTEngine
         self.hints = hints
+        self.terms = hints.terms.map(LiveText.key)
         self.corrector = corrector
         self.source = source
         self.settings = settings
@@ -146,9 +176,17 @@ public actor LiveTranscriber {
     public func finish(audio: [Float]?) async throws -> Result {
         let started = now()
         stopping = true
-        if let current { await current.value }
         if let audio { source = FixedAudio(audio) }
-        try await step(end: source.sampleCount, final: true)
+        if let heard = settledAtRelease() {
+            // The last pass heard the speech end and nothing was said since: its words are the
+            // rest, with no pass to wait for. A pass still running is ignored.
+            finished = true
+            commit(heard, final: true)
+        } else {
+            if let current { await current.value }
+            try await step(end: source.sampleCount, final: true)
+            finished = true
+        }
         let finalMs = Int(((now() - started) * 1000).rounded())
         guard !committedText.isEmpty else { throw DictationError.noSpeech }
         return Result(rawText: committedRaw.joined(separator: " "), finalText: committedText, corrections: corrections,
@@ -199,13 +237,17 @@ public actor LiveTranscriber {
 
     private func timedPass(_ engine: any TimedSTTEngine, end: Int, final: Bool) async throws {
         let rate = Double(Self.rate)
-        let start = max(0, cut - Int(settings.context * rate))
-        let cutSec = Double(cut) / rate, endSec = Double(end) / rate
         guard end > cut else { return quiet(final) }
-        let audio = source.samples(start..<end)
+        let earliest = max(0, cut - Int(settings.context * rate))
+        let span = source.samples(earliest..<end)
+        guard span.count == end - earliest else { return }   // the recording ended under this pass
+        let start = windowStart(span, from: earliest)
+        let audio = Array(span[(start - earliest)...])
+        let cutSec = Double(cut) / rate, endSec = Double(end) / rate
         if DictationPipeline.peak(audio[(cut - start)...]) < DictationPipeline.silencePeak {
             // Silence since the cut: no pass, and keep only the last two seconds in play.
             previous = []
+            settledPass = nil
             if !final, endSec - cutSec > 2 { cut = max(cut, end - Int(2 * rate)) }
             return quiet(final)
         }
@@ -213,33 +255,60 @@ public actor LiveTranscriber {
         let r = try await engine.transcribeTimed(AudioBuffer16k(samples: audio), prompt: hints)
         engineSeconds += now() - t0
         passes += 1
-        if cancelled { return }
+        if cancelled || finished { return }
 
         let base = Double(start) / rate
-        var words = r.words
-            .map { TimedWord(text: $0.text, start: $0.start + base, end: $0.end + base) }
-            .filter { ($0.start + $0.end) / 2 >= cutSec }   // the context's words were committed before
-        if let first = words.first, let last = committedRaw.last,
-           LiveText.key(first.text) == LiveText.key(last), first.start < cutSec + 0.15 {
-            words.removeFirst()                              // the committed word again, straddling the cut
+        let levels = Silence.frames(audio[...])
+        let loud = Silence.threshold(levels)
+        let heard = r.words.map { TimedWord(text: $0.text, start: $0.start + base, end: $0.end + base) }
+        let words = heard[LiveText.firstNew(heard, committed: committedRaw, cut: cutSec)...]
+            .filter { Silence.heard($0.start - base, $0.end - base, levels: levels, threshold: loud) }
+        var texts = words.map(\.text)
+        if texts.isEmpty, !previous.isEmpty {
+            // Models sometimes decode a window with speech to nothing: no news, not silence. At
+            // key-up the last pass's words stand in for it.
+            guard final else { settledPass = nil; return preview() }
+            texts = previous
         }
-        let texts = words.map(\.text)
 
         var k = texts.count
         if !final {
-            let paused = words.last.map { endSec - $0.end >= settings.pause } ?? false
-            k = settle(texts, min(LiveText.agreed(previous, texts), paused ? texts.count : texts.count - 1))
+            let paused = Silence.quietTail(levels, seconds: settings.pause, threshold: loud)
+            settledPass = Silence.quietTail(levels, seconds: Self.releaseQuiet, threshold: loud) ? (end, loud) : nil
+            let settled = paused ? texts.count : min(texts.count - 1, words.prefix { $0.end <= endSec - settings.edge }.count)
+            k = settle(texts, min(LiveText.agreed(previous, texts), settled))
+            // Speech between the cut and the first new word means this pass missed words: wait
+            // for one that hears them, rather than commit past them.
+            if let first = words.first, first.start - cutSec > 0.3,
+               Silence.loudSeconds(levels, from: cutSec + 0.1 - base, to: first.start - 0.1 - base, threshold: loud) > 0.1 {
+                k = 0
+                settledPass = nil
+            }
             let uncommitted = endSec - cutSec
             if uncommitted > settings.maxWindow + 2 { k = texts.count } else if uncommitted > settings.maxWindow { k = max(k, texts.count - 1) }
         }
+        trace?(String(format: "pass %.2f-%.2f cut %.2f: ", base, endSec, cutSec)
+               + r.words.map { String(format: "%@[%.2f-%.2f]", $0.text, $0.start + base, $0.end + base) }.joined(separator: " ")
+               + " | new \(texts.joined(separator: " ")) | prev \(previous.joined(separator: " ")) | commit \(texts[..<k].joined(separator: " "))")
         if k > 0 {
             commit(Array(texts[..<k]), final: final)
-            cut = max(cut, min(end, Int((words[k - 1].end * rate).rounded())))
+            if k <= words.count { cut = max(cut, min(end, Int((words[k - 1].end * rate).rounded()))) }
         } else if texts.isEmpty, !final, endSec - cutSec > 2 {
             cut = max(cut, end - Int(2 * rate))
         }
         previous = Array(texts[k...])
         preview()
+    }
+
+    /// Where a timed pass starts: in the last pause of the committed audio before the cut, else
+    /// 1.5 s before the cut. `span` starts at sample `from`.
+    private func windowStart(_ span: [Float], from: Int) -> Int {
+        guard cut > 0 else { return 0 }
+        let latest = cut - Self.rate / 4
+        if latest > from, let pause = Silence.lastPause(in: span[0..<(latest - from)], minimum: settings.startPause) {
+            return from + pause
+        }
+        return max(from, cut - Int(1.5 * Double(Self.rate)))
     }
 
     private func plainPass(end: Int, final: Bool) async throws {
@@ -250,27 +319,33 @@ public actor LiveTranscriber {
             let from = cut + 2 * rate
             let at = Silence.lastPause(in: source.samples(from..<end)[...]).map { from + $0 } ?? end
             let words = try await plainWords(cut..<at)
-            if cancelled { return }
+            if cancelled || finished { return }
             commit(Array(words.dropFirst(inWindow)), final: false)
             cut = at
             inWindow = 0
             previous = []
+            settledPass = nil
             return
         }
         guard end > cut else { return quiet(final) }
         let audio = source.samples(cut..<end)
+        guard audio.count == end - cut else { return }
         if DictationPipeline.peak(audio[...]) < DictationPipeline.silencePeak {
             previous = []
+            settledPass = nil
             if !final, inWindow == 0, end - cut > 2 * rate { cut = end - rate }
             return quiet(final)
         }
         let all = try await plainWords(cut..<end, audio: audio)
-        if cancelled { return }
+        if cancelled || finished { return }
         let texts = Array(all.dropFirst(inWindow))
         var k = texts.count
         if !final {
             let paused = Silence.endsQuiet(audio[...], seconds: settings.pause)
-            k = settle(texts, min(LiveText.agreed(previous, texts), paused ? texts.count : texts.count - 1))
+            let levels = Silence.frames(audio[...])
+            settledPass = Silence.quietTail(levels, seconds: Self.releaseQuiet, threshold: Silence.threshold(levels))
+                ? (end, Silence.threshold(levels)) : nil
+            k = settle(texts, min(LiveText.agreed(previous, texts), paused ? texts.count : max(0, texts.count - 1)))
         }
         commit(Array(texts[..<k]), final: final)
         inWindow += k
@@ -287,11 +362,13 @@ public actor LiveTranscriber {
         return LiveText.words(text)
     }
 
-    /// Shrinks a commit of `k` words until it does not end on the start of a slash command and
+    /// Shrinks a commit of `k` words until it does not end on the start of a slash command or of
+    /// a dictionary term ("dev" of "devbox": the next pass may hear the whole term), and
     /// correcting it alone matches correcting all of `words`.
     private func settle(_ words: [String], _ k: Int) -> Int {
-        guard let corrector else { return max(0, k) }
         var k = max(0, k)
+        while k > 0, k < words.count, LiveText.startsTerm(words[k - 1], terms) { k -= 1 }
+        guard let corrector else { return k }
         let whole = corrector.correct(words.joined(separator: " ")).text
         while k > 0 {
             if LiveText.startsCommand(words[k - 1]) { k -= 1; continue }

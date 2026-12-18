@@ -55,17 +55,46 @@ public actor ParakeetEngine: TimedSTTEngine {
     /// Text plus word timings, grouped from FluidAudio's TDT token timings (SentencePiece pieces
     /// joined on their word-boundary marker). Times are seconds from the start of `audio`; padding
     /// a short clip only adds silence at the end, so it does not shift them.
+    ///
+    /// On audio that ends mid-word or in silence after speech (every live pass), the TDT decoder
+    /// babbles: "or four or four", "Or exactly for example", each word starting with a piece it
+    /// gave almost no probability. Those words are left out (the text is the words kept), except
+    /// dictionary terms, whose boosted pieces score low too.
     public func transcribeTimed(_ audio: AudioBuffer16k, prompt: PromptHints) async throws -> TimedTranscription {
         let result = try await run(audio, prompt: prompt)
-        let text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let words = Self.words(from: result.tokenTimings ?? [])
-        return TimedTranscription(text: text, words: words)
+        let keep = Set(vocabulary.map(Self.squash))
+        let words = Self.words(from: result.tokenTimings ?? [], keepingTerms: keep)
+        return TimedTranscription(text: words.map(\.text).joined(separator: " "), words: words)
     }
 
-    /// FluidAudio's token timings grouped into words. A piece without a boundary marker continues
-    /// the current word (sub-words and trailing punctuation).
-    static func words(from tokens: [TokenTiming]) -> [TimedWord] {
-        buildWordTimings(from: tokens).map { TimedWord(text: $0.word, start: $0.startTime, end: $0.endTime) }
+    /// A first piece below this probability marks a word the decoder made up.
+    static let babbleConfidence: Float = 0.05
+
+    /// FluidAudio's token timings grouped into words, without the decoder's babble. A piece without
+    /// a boundary marker continues the current word (sub-words and trailing punctuation).
+    static func words(from tokens: [TokenTiming], keepingTerms terms: Set<String> = []) -> [TimedWord] {
+        var pieces: [[TokenTiming]] = []
+        for t in tokens {
+            if isWordBoundary(t.token) || pieces.isEmpty { pieces.append([t]) } else { pieces[pieces.count - 1].append(t) }
+        }
+        let words = pieces.map { buildWordTimings(from: $0).first }
+        var out: [TimedWord] = []
+        for (i, piece) in pieces.enumerated() {
+            guard let word = words[i] else { continue }
+            if piece[0].confidence < babbleConfidence {
+                // A term the decoder split ("Exo" "watt") scores low on its first piece too.
+                func at(_ j: Int) -> String { j >= 0 && j < words.count ? (words[j].map { squash($0.word) } ?? "") : "" }
+                let w = at(i)
+                if !terms.contains(w), !terms.contains(at(i - 1) + w), !terms.contains(w + at(i + 1)) { continue }
+            }
+            out.append(TimedWord(text: word.word, start: word.startTime, end: word.endTime))
+        }
+        return out
+    }
+
+    /// Lower case, letters and digits only: "Exo-Watt." and "exowatt" are the same term.
+    static func squash(_ s: String) -> String {
+        String(s.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.map(Character.init))
     }
 
     private func run(_ audio: AudioBuffer16k, prompt: PromptHints) async throws -> ASRResult {

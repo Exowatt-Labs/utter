@@ -19,6 +19,51 @@ public enum LiveText {
         return n
     }
 
+    /// Where the new words start in a pass that heard the end of the committed text again (its
+    /// context): right after the words whose letters repeat the most of the committed tail's
+    /// letters, ending within a second of the cut (the nearest on a tie); by time when nothing
+    /// repeats. Letters, not words, because a pass may join or split what was committed ("Ultra
+    /// fast" heard again as "Ultrafast"), and not time alone, because timings drift between
+    /// passes (a word moves by a quarter second) and would type a word twice or drop one.
+    public static func firstNew(_ words: [TimedWord], committed: [String], cut: Double) -> Int {
+        var best = (letters: 0, index: -1, distance: Double.infinity)
+        let tailWords = committed.suffix(8).map(key)
+        let tail = Array(tailWords.joined())
+        // Lengths of whole committed words from the end: a match stops on a word boundary.
+        var tailBounds = Set<Int>(), total = 0
+        for w in tailWords.reversed() { total += w.count; tailBounds.insert(total) }
+        if !words.isEmpty, !tail.isEmpty {
+            var heard: [Character] = []
+            var heardEnds: [Int] = []   // where each heard word ends in `heard`
+            for j in 1...words.count {
+                heard += key(words[j - 1].text)
+                heardEnds.append(heard.count)
+                let distance = abs(words[j - 1].end - cut)
+                guard distance <= 1 else { continue }
+                var n = 0
+                while n < heard.count, n < tail.count, heard[heard.count - 1 - n] == tail[tail.count - 1 - n] { n += 1 }
+                // Back off to a length that is whole words on both sides.
+                let heardBounds = Set(heardEnds.map { heard.count - $0 } + [heard.count]).filter { $0 > 0 }
+                guard let whole = tailBounds.intersection(heardBounds).filter({ $0 <= n }).max(),
+                      whole >= key(committed.last!).count else { continue }
+                if whole > best.letters || (whole == best.letters && distance < best.distance) { best = (whole, j, distance) }
+            }
+        }
+        if best.index >= 0 { return best.index }
+        // Nothing repeats (the pass did not hear the context, or heard it differently): a word
+        // ending at or past the cut is new, unless it is the last committed word again, heard the
+        // same or close ("vehicle" for "vehicles.", "Ultrafast" for "Ultra", "Jev" for "Jeff"),
+        // overlapping the cut. The cut
+        // can sit late (a period emitted into the pause), hence the slack.
+        let last = committed.last.map(key) ?? ""
+        return words.firstIndex { w in
+            guard w.end > cut - 0.2 else { return false }
+            let k = key(w.text)
+            let sameStem = !last.isEmpty && (k == last || zip(k, last).prefix { $0 == $1 }.count >= min(2, last.count))
+            return !(sameStem && w.start < cut + 0.1)
+        } ?? words.count
+    }
+
     /// Whether `prefix`'s words start `whole`'s (exact text).
     public static func isPrefix(_ prefix: String, of whole: String) -> Bool {
         let p = words(prefix), w = words(whole)
@@ -34,6 +79,13 @@ public enum LiveText {
     static func startsCommand(_ word: String) -> Bool {
         if word.hasSuffix("/") { return true }
         return ["slash", "forward", "for", "four"].contains(key(word))
+    }
+
+    /// Whether `word` is the start of one of `terms` (squashed with `key`) and not all of it.
+    static func startsTerm(_ word: String, _ terms: [String]) -> Bool {
+        let k = key(word)
+        guard k.count >= 2 else { return false }
+        return terms.contains { $0.count > k.count && $0.hasPrefix(k) }
     }
 
     /// What goes between committed text and the next piece: a space, or nothing before
@@ -164,6 +216,32 @@ public enum Silence {
             i = j - 1
         }
         return nil
+    }
+
+    /// Whether a word the engine placed at `start...end` seconds (from the start of the frames)
+    /// has any loud frame around it. Timings mark when a token was emitted, which can be a few
+    /// frames off the sound either way, so the span is widened.
+    public static func heard(_ start: Double, _ end: Double, levels: [Float], threshold: Float) -> Bool {
+        let perSecond = Double(AudioBuffer16k.sampleRate) / Double(frame)
+        let a = max(0, Int(((start - 0.2) * perSecond).rounded(.down)))
+        let b = min(levels.count, Int(((end + 0.3) * perSecond).rounded(.up)))
+        guard a < b else { return true }
+        return levels[a..<b].contains { $0 >= threshold }
+    }
+
+    /// Seconds of loud frames between `from` and `to` (seconds from the start of the frames).
+    public static func loudSeconds(_ levels: [Float], from: Double, to: Double, threshold: Float) -> Double {
+        let perSecond = Double(AudioBuffer16k.sampleRate) / Double(frame)
+        let a = max(0, Int(from * perSecond)), b = min(levels.count, Int(to * perSecond))
+        guard a < b else { return 0 }
+        return Double(levels[a..<b].filter { $0 >= threshold }.count) / perSecond
+    }
+
+    /// Whether the last `seconds` of frames are all below `threshold`.
+    public static func quietTail(_ levels: [Float], seconds: Double, threshold: Float) -> Bool {
+        let n = Int(seconds * Double(AudioBuffer16k.sampleRate) / Double(frame))
+        guard levels.count > n, n > 0 else { return false }
+        return levels.suffix(n).allSatisfy { $0 < threshold }
     }
 
     /// Whether the last `seconds` of `samples` are quiet compared with the rest.

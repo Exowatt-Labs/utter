@@ -4,6 +4,7 @@
 
 import AVFoundation
 import Foundation
+import UtterCore
 
 /// Where an input delivers what it captures. Called on the input's realtime thread.
 struct InputSink {
@@ -112,6 +113,9 @@ final class AudioCapture {
     }
 
     var isRecording: Bool { recording }
+
+    /// The recording in progress, readable while it grows (live dictation).
+    var liveSource: any LiveAudioSource { buffer }
 
     func start() throws {
         guard !recording else { return }

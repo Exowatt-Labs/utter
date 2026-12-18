@@ -1,3 +1,4 @@
+import FluidAudio
 import Foundation
 import Testing
 @testable import UtterCore
@@ -62,8 +63,9 @@ private final class TimelineEngine: TimedSTTEngine, @unchecked Sendable {
     }
 
     func transcribeTimed(_ audio: AudioBuffer16k, prompt: PromptHints) async throws -> TimedTranscription {
+        // The pass reads a span and transcribes its tail: the window ends where the span does.
         let range = source.lastRange
-        let start = Double(range.lowerBound) / 16_000, end = Double(range.upperBound) / 16_000
+        let end = Double(range.upperBound) / 16_000, start = end - Double(audio.samples.count) / 16_000
         lock.withLock { _windows.append(end - start) }
         var heard: [TimedWord] = []
         for w in words where w.end > start && w.start < end {
@@ -227,8 +229,8 @@ private func transcriber(_ engine: any STTEngine, _ source: any LiveAudioSource,
         source.grow(to: total)
         let r = try await live.finish(audio: nil)
         #expect(r.finalText == Self.script)
-        // A pass covers the uncommitted words plus one second of context: never more than ~3 s here.
-        #expect(engine.windows.max()! < 3.5)
+        // A pass covers the uncommitted words plus at most 1.5 s of context here (no pauses).
+        #expect(engine.windows.max()! < 4)
         #expect(engine.windows.count == r.passes)
         // Committed as it went, not at the end.
         #expect(commits.all.filter { !$0.final }.count > 50)
@@ -241,11 +243,13 @@ private func transcriber(_ engine: any STTEngine, _ source: any LiveAudioSource,
             let id = "flaky"
             let source: ToneSource
             var n = 0
+            var longest = 0
             init(_ s: ToneSource) { source = s }
             func prepare() async throws {}
             func transcribe(_ audio: AudioBuffer16k, prompt: PromptHints) async throws -> String { "" }
             func transcribeTimed(_ audio: AudioBuffer16k, prompt: PromptHints) async throws -> TimedTranscription {
                 n += 1
+                longest = max(longest, audio.samples.count)
                 let len = Double(audio.samples.count) / 16_000
                 let words = stride(from: 0.0, to: len - 0.5, by: 0.5).map { TimedWord(text: "v\(n)x\(Int($0 * 10))", start: $0, end: $0 + 0.4) }
                 return TimedTranscription(text: "", words: words)
@@ -255,14 +259,13 @@ private func transcriber(_ engine: any STTEngine, _ source: any LiveAudioSource,
         let engine = Flaky(source)
         let commits = Commits()
         let live = transcriber(engine, source, commits)
-        var longest = 0
         for step in 1...120 {
             source.grow(to: Double(step) * 0.25)
             try await live.step(end: source.sampleCount, final: false)
-            longest = max(longest, source.lastRange.count)
         }
         #expect(!commits.texts.isEmpty)
-        #expect(Double(longest) / 16_000 <= 13)
+        // At most 12 s uncommitted plus 1.5 s of context.
+        #expect(Double(engine.longest) / 16_000 <= 13.6)
     }
 
     @Test func tailIsFinishedOnKeyUp() async throws {
@@ -281,7 +284,40 @@ private func transcriber(_ engine: any STTEngine, _ source: any LiveAudioSource,
         #expect(r.finalText == "alpha beta gamma delta epsilon")
         #expect(commits.all.last?.final == true)
         // The final pass covered only the uncommitted tail plus context.
-        #expect(Double(source.lastRange.count) / 16_000 < 2.6)
+        #expect(engine.windows.last! < 3.1)
+    }
+
+    /// Key-up after a pause: the last pass already heard everything, so no pass runs.
+    @Test func releaseAfterAPauseNeedsNoPass() async throws {
+        let source = ToneSource()
+        let engine = TimelineEngine("one two three", source: source)
+        source.quietFrom = Int(1.8 * 16_000)                // speech ends at 1.7 s
+        let commits = Commits()
+        let live = transcriber(engine, source, commits)
+        for t in stride(from: 0.25, through: 2.25, by: 0.25) {
+            source.grow(to: t)
+            try await live.step(end: source.sampleCount, final: false)
+        }
+        let before = engine.windows.count
+        source.grow(to: 2.4)
+        let r = try await live.finish(audio: nil)
+        #expect(engine.windows.count == before)
+        #expect(r.finalText == "one two three")
+        #expect(commits.all.last?.final == true)
+
+        // Speech after the last pass: a final pass runs.
+        let source2 = ToneSource()
+        let engine2 = TimelineEngine("one two three four", source: source2)
+        let live2 = transcriber(engine2, source2, Commits())
+        for t in stride(from: 0.25, through: 1.5, by: 0.25) {
+            source2.grow(to: t)
+            try await live2.step(end: source2.sampleCount, final: false)
+        }
+        let before2 = engine2.windows.count
+        source2.grow(to: 2.4)
+        let r2 = try await live2.finish(audio: nil)
+        #expect(engine2.windows.count == before2 + 1)
+        #expect(r2.finalText == "one two three four")
     }
 
     @Test func loopRunsPassesWhileAudioGrows() async throws {
@@ -367,6 +403,26 @@ private func transcriber(_ engine: any STTEngine, _ source: any LiveAudioSource,
         #expect(!LiveText.isPrefix("run slash use", of: "run /use-subs"))
     }
 
+    @Test func newWordsStartAfterTheRepeatedCommittedTail() {
+        func w(_ text: String, _ start: Double, _ end: Double) -> TimedWord { TimedWord(text: text, start: start, end: end) }
+        // Timings drifted a quarter second: "put this" is still recognised as committed.
+        let drifted = [w("to", 16.6, 16.8), w("just", 16.8, 16.95), w("put", 16.95, 17.11), w("this", 17.11, 17.27), w("machine", 17.27, 17.6)]
+        #expect(LiveText.firstNew(drifted, committed: ["to", "just", "put", "this"], cut: 17.03) == 4)
+        // "the" repeats later: the match nearest the cut wins, and never across a word ("fo|r the").
+        let repeated = [w("The", 4.16, 4.40), w("one", 4.40, 4.56), w("we", 4.56, 4.72), w("made", 4.72, 4.96), w("for", 4.96, 5.12), w("the", 5.12, 5.28)]
+        #expect(LiveText.firstNew(repeated, committed: ["like", "sidebar?", "The"], cut: 4.44) == 1)
+        // A split word heard joined: "Ultra" "fast" committed, "Ultrafast" heard.
+        let joined = [w("Jev", 1.56, 1.88), w("Ultrafast", 1.88, 2.28), w("or", 2.36, 2.44)]
+        #expect(LiveText.firstNew(joined, committed: ["Jev", "Ultra", "fast"], cut: 2.2) == 2)
+        // No context heard: a new word just before a late cut is kept, the committed word is not.
+        let bare = [w("Can", 14.72, 14.80), w("we", 14.88, 15.04)]
+        #expect(LiveText.firstNew(bare, committed: ["deployment", "vehicles."], cut: 14.86) == 0)
+        let again = [w("vehicle", 14.5, 14.9), w("Can", 14.95, 15.1)]
+        #expect(LiveText.firstNew(again, committed: ["deployment", "vehicles."], cut: 14.86) == 1)
+        let respelled = [w("Jev", 0.48, 0.80), w("Ultra", 0.88, 1.12)]
+        #expect(LiveText.firstNew(respelled, committed: ["any", "Jeff"], cut: 0.72) == 1)
+    }
+
     @Test func lastPauseByEnergy() {
         var s = [Float](repeating: 0.3, count: 16_000 * 3)
         for i in 16_000..<24_000 { s[i] = 0.0005 }           // a pause from 1.0 to 1.5 s
@@ -375,5 +431,23 @@ private func transcriber(_ engine: any STTEngine, _ source: any LiveAudioSource,
         #expect(Silence.lastPause(in: [Float](repeating: 0.3, count: 32_000)[...]) == nil)
         #expect(Silence.endsQuiet(s[0..<24_000], seconds: 0.4))
         #expect(!Silence.endsQuiet(s[...], seconds: 0.4))
+    }
+}
+
+@Suite struct ParakeetWordsTests {
+    private func t(_ token: String, _ conf: Float, _ at: Double) -> TokenTiming {
+        TokenTiming(token: token, tokenId: 0, startTime: at, endTime: at + 0.08, confidence: conf)
+    }
+
+    @Test func groupsPiecesIntoWordsAndDropsTheDecodersBabble() {
+        let tokens = [
+            t("▁Make", 0.98, 0.0), t("▁a", 0.99, 0.2), t("▁fen", 0.9, 0.3), t("ce", 0.97, 0.4), t(".", 0.9, 0.5),
+            t("▁Or", 0.01, 0.9), t("▁ex", 0.01, 1.0), t("act", 0.2, 1.1), t("ly", 1.0, 1.2),   // babble in a pause
+            t("▁Ex", 0.03, 1.5), t("o", 0.04, 1.6), t("▁watt", 0.02, 1.7),                    // a split term
+        ]
+        let words = ParakeetEngine.words(from: tokens, keepingTerms: ["exowatt"])
+        #expect(words.map(\.text) == ["Make", "a", "fence.", "Exo", "watt"])
+        #expect(words[2].start == 0.3 && abs(words[2].end - 0.58) < 1e-9)
+        #expect(ParakeetEngine.words(from: tokens).map(\.text) == ["Make", "a", "fence."])
     }
 }

@@ -87,6 +87,8 @@ final class AppState: ObservableObject {
     private var configWatcher: ConfigWatcher?
     private var mirrorWatcher: FileContentWatcher?
     private var target: DictationPipeline.Target?
+    /// The live dictation in progress (`live.enabled`).
+    private var live: LiveSession?
     private var inFlight = 0
     private var maintenance: Timer?
     private var lastPrune: Date?
@@ -321,6 +323,12 @@ final class AppState: ObservableObject {
     private func maintain() {
         // Builds the input once microphone access arrives (a no-op once built).
         if state == .idle { capture?.prewarm() }
+        // Keeps the model resident: after hours idle macOS pages it out, and the next dictation
+        // pays seconds to bring it back.
+        if state == .idle {
+            let registry = self.registry
+            Task { await registry.keepWarm(ifIdleFor: 180) }
+        }
         Task {
             if databaseState == "unavailable", config.history.enabled,
                Date().timeIntervalSince(lastConnectAttempt ?? .distantPast) > 300 {
@@ -465,16 +473,131 @@ final class AppState: ObservableObject {
         hotkey?.setRecording(true)
         pill?.show(.recording(latched: false))
         if config.ui.sounds { NSSound(named: "Tink")?.play() }
+        if config.live.enabled {
+            startLive(capture.liveSource)
+        } else {
+            // A model paged out while idle comes back while the user talks, not after.
+            let registry = self.registry
+            Task { await registry.keepWarm(ifIdleFor: 60) }
+        }
+    }
+
+    /// One live dictation: the transcriber (made as capture starts) and what types its words.
+    private struct LiveSession {
+        let transcriber: Task<LiveTranscriber?, Never>
+        let typer: LiveTyper?
+        let started: Date
+    }
+
+    private func startLive(_ source: any LiveAudioSource) {
+        // LLM cleanup rewrites the whole text, so it cannot be typed as it comes.
+        let typer = config.live.typing && !config.cleanup.enabled && inserter != nil ? LiveTyper() : nil
+        let pill = config.live.preview ? self.pill : nil
+        let pipeline = self.pipeline
+        let transcriber = Task { () -> LiveTranscriber? in
+            do {
+                let live = try await pipeline.live(
+                    source: source,
+                    onCommit: { commit in
+                        guard let typer else { return }
+                        DispatchQueue.main.async { MainActor.assumeIsolated { typer.type(commit) } }
+                    },
+                    onPreview: pill.map { pill in
+                        { text in DispatchQueue.main.async { MainActor.assumeIsolated { pill.showLive(text) } } }
+                    }
+                )
+                await live.start()
+                return live
+            } catch {
+                Log.error("live dictation: \(error.localizedDescription)")
+                return nil
+            }
+        }
+        live = LiveSession(transcriber: transcriber, typer: typer, started: Date())
+    }
+
+    /// Key-up in a live dictation: the last pass over the tail, the rest typed (or the whole text
+    /// pasted when typing is off), then the transcript kept, off the typing path.
+    private func finishLive(_ session: LiveSession, samples: [Float], keyUp: TimeInterval, target: DictationPipeline.Target?) {
+        inFlight += 1
+        Task {
+            defer {
+                inFlight -= 1
+                if state == .transcribing, inFlight == 0 { state = .idle }
+            }
+            guard let live = await session.transcriber.value else {
+                // The live session never started (engine error): one pass over the recording.
+                _ = await transcribe(AudioBuffer16k(samples: samples), target: target, insert: inserter != nil)
+                return
+            }
+            let result: LiveTranscriber.Result
+            do {
+                result = try await live.finish(audio: samples)
+            } catch {
+                if case DictationError.noSpeech = error {
+                    Log.info(String(format: "dictation: no speech (%d ms audio, peak %.4f)", samples.count / 16, DictationPipeline.peak(samples)))
+                    if state != .recording { pill?.hide() }
+                } else {
+                    Log.error("live dictation: \(error.localizedDescription)")
+                    if state != .recording { pill?.flash("Transcription failed: \(Self.short(error))") }
+                }
+                return
+            }
+            // The final piece was handed to the main queue before `finish` returned: type it first.
+            await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in DispatchQueue.main.async { c.resume() } }
+            var finalText = result.finalText
+            var inserted: TextInserter.Outcome?
+            let how: String
+            if let typer = session.typer, typer.isTyping {
+                typer.close()
+                how = "typed in \(typer.pieces) pieces"
+            } else if session.typer?.off == .secureField {
+                inserted = .secureField
+                how = "secure field, not typed"
+            } else if let inserter {
+                finalText = await pipeline.cleanup(result.finalText)
+                inserted = inserter.insert(
+                    finalText, method: config.insert.method.rawValue,
+                    restoreClipboard: config.insert.restoreClipboard, restoreDelayMs: config.insert.restoreDelayMs
+                )
+                how = "\(inserted!)"
+            } else {
+                how = "not inserted"
+            }
+            let done = session.typer?.isTyping == true ? (session.typer?.lastTyped ?? ProcessInfo.processInfo.systemUptime) : ProcessInfo.processInfo.systemUptime
+            let latencyMs = max(0, Int(((done - keyUp) * 1000).rounded()))
+            Log.info("live dictation: \(result.audioMs) ms audio, \(result.passes) passes, engine \(result.engineMs) ms, key-up to text \(latencyMs) ms (final pass \(result.finalPassMs) ms), \(finalText.count) chars, \(result.corrections.count) fixes, \(how)")
+            if state != .recording {
+                switch inserted {
+                case .secureField?: pill?.flash("Secure field: saved to history, not inserted")
+                case .copied?: pill?.flash("Copied: press ⌘V to paste")
+                default: pill?.hide()
+                }
+            }
+            let pipeline = self.pipeline
+            let engine = live.engineID, started = session.started
+            Task {
+                let (transcript, persisted) = await pipeline.keep(result, finalText: finalText, engine: engine, startedAt: started,
+                                                                  latencyMs: latencyMs, target: target)
+                remember(transcript)
+                if persisted == .failed { Log.warning("history: the last dictation was not saved") }
+            }
+        }
     }
 
     private func finishRecording() {
         guard let capture, state == .recording else { return }
+        let keyUp = ProcessInfo.processInfo.systemUptime
         hotkey?.setRecording(false)
         latched = false
         let samples: [Float]
         do {
             samples = try capture.finish()
         } catch {
+            if let session = live {
+                live = nil
+                Task { await session.transcriber.value?.cancel() }
+            }
             state = inFlight > 0 ? .transcribing : .idle
             pill?.flash((error as? CaptureError)?.userMessage ?? "Recording failed")
             return
@@ -484,6 +607,11 @@ final class AppState: ObservableObject {
         self.target = nil
         state = .transcribing
         pill?.show(.transcribing)
+        if let session = live {
+            live = nil
+            finishLive(session, samples: samples, keyUp: keyUp, target: target)
+            return
+        }
         Task { _ = await transcribe(AudioBuffer16k(samples: samples), target: target, insert: inserter != nil) }
     }
 
@@ -493,9 +621,16 @@ final class AppState: ObservableObject {
         latched = false
         capture?.cancel()
         target = nil
+        var erased = 0
+        if let session = live {
+            live = nil
+            // Deletes what was typed, if the same field still has focus.
+            erased = session.typer?.cancel() ?? 0
+            Task { await session.transcriber.value?.cancel() }
+        }
         state = inFlight > 0 ? .transcribing : .idle
         pill?.hide()
-        Log.info("dictation cancelled")
+        Log.info(erased > 0 ? "dictation cancelled, \(erased) typed characters deleted" : "dictation cancelled")
     }
 
     struct DictationResult {

@@ -5,8 +5,8 @@ import AppKit
 import SwiftUI
 
 /// A small click-through pill near the bottom center of the active screen:
-/// a level meter while recording, settling dots while transcribing, or one
-/// line of text. A non-activating panel, so it never takes focus from the
+/// a level meter while recording (with the words so far, live dictation),
+/// settling dots while transcribing, or one line of text. A non-activating panel, so it never takes focus from the
 /// field the text is going into.
 @MainActor
 final class RecordingPill {
@@ -20,7 +20,9 @@ final class RecordingPill {
     static let messageDuration: TimeInterval = 3
     static let animation: TimeInterval = 0.25
     /// Wider than the pill so a message fits; transparent and click-through.
-    private static let panelSize = NSSize(width: 560, height: 60)
+    private static let panelSize = NSSize(width: 720, height: 60)
+    /// Characters of live text shown; the start scrolls off.
+    static let liveCharacters = 80
 
     private var panel: NSPanel?
     private let model = PillModel()
@@ -56,6 +58,13 @@ final class RecordingPill {
                 if model.state == .hidden { panel?.orderOut(nil) }
             }
         }
+    }
+
+    /// The live dictation so far, while recording; its last `liveCharacters`.
+    func showLive(_ text: String) {
+        guard enabled, panel?.isVisible == true else { return }
+        let tail = text.count > Self.liveCharacters ? "…" + text.suffix(Self.liveCharacters - 1) : text
+        if model.liveText != tail { model.liveText = tail }
     }
 
     /// One line for a few seconds. Never transcript text.
@@ -122,12 +131,14 @@ final class PillModel: ObservableObject {
 
     @Published var state: RecordingPill.State = .hidden
     @Published var levels: [Float] = Array(repeating: 0, count: bars)
+    @Published var liveText = ""
 
     private var power: Float = 0
     private var count = 0
     private var last: TimeInterval = 0
 
     func reset() {
+        liveText = ""
         power = 0
         count = 0
         levels = Array(repeating: 0, count: Self.bars)
@@ -177,6 +188,13 @@ private struct PillView: View {
                 }
                 Meter(levels: model.levels, transcribing: model.state == .transcribing)
                     .frame(width: 58, height: 18)
+                if !model.liveText.isEmpty {
+                    Text(model.liveText)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color(white: 0.92))
+                        .lineLimit(1)
+                        .fixedSize()
+                }
             }
         case .message(let text):
             Text(text)
