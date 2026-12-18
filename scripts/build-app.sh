@@ -60,6 +60,8 @@ sed "s/__VERSION__/$short/g" packaging/Info.plist > "$app/Contents/Info.plist"
 plutil -lint -s "$app/Contents/Info.plist"
 printf 'APPL????' > "$app/Contents/PkgInfo"
 cp packaging/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
+# Apache-2.0 section 4: the license and notices travel with the binary.
+cp LICENSE NOTICE THIRD_PARTY_NOTICES.md "$app/Contents/Resources/"
 
 shopt -s nullglob
 for b in "$bin"/*.bundle; do

@@ -20,17 +20,16 @@ Apple Silicon, macOS 15 (Sequoia) or later.
 brew install --cask exowatt-labs/exowatt/utter
 ```
 
-This installs `Utter.app` and the `utter` command-line tool (linked into Homebrew's `bin`). Later
-versions: `brew upgrade --cask utter`.
+That's the whole install. It puts `Utter.app` in Applications and the `utter` command-line tool in
+Homebrew's `bin`, installs PostgreSQL 18 for the history if you don't have it, and opens the app.
+Utter starts Postgres (`brew services`), creates its database `utter` and downloads its speech model
+by itself. Already running Postgres on `localhost:5432`? Utter uses that one. If Postgres is ever
+down, dictation still works and transcripts wait in a local spool file until it is back.
 
-History needs PostgreSQL on `localhost:5432`. If you don't run one:
-
-```sh
-brew install postgresql@18 && brew services start postgresql@18
-```
-
-Utter creates its own database, `utter`, on first use. Without Postgres it still works and queues
-transcripts in a local spool file until the database is back.
+Update with `brew upgrade --cask utter` (the app reopens). Without Homebrew, download
+`Utter-<version>-arm64.zip` from [Releases](https://github.com/Exowatt-Labs/utter/releases): it is
+signed and notarized; drag `Utter.app` to Applications (history then needs a Postgres on
+`localhost:5432`).
 
 ## First launch
 
@@ -42,8 +41,8 @@ the right pane of System Settings > Privacy & Security:
 - **Accessibility**: to paste the text into the focused app.
 - **Input Monitoring**: to see the hotkey while another app is focused.
 
-The same window downloads the speech model (Whisper `large-v3-turbo`, about 1.6 GB), or run
-`utter engine download`. Utter starts at login (turn it off in the menu or with
+The speech model (Parakeet, about 460 MB) downloads in the background on first launch; the same
+window shows its progress (or run `utter engine download`). Utter starts at login (turn it off in the menu or with
 `utter config set ui.launchAtLogin false`).
 
 `utter doctor` checks the permissions, the database, the model, the hotkey and the app; `utter
