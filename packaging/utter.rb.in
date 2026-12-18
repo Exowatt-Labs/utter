@@ -20,9 +20,10 @@ cask "utter" do
   app "Utter.app"
   binary "#{appdir}/Utter.app/Contents/MacOS/utter"
 
-  # Open the app right after install or upgrade (an upgrade quits it first).
+  # Open the app right after install or upgrade (an upgrade quits it first). Best effort:
+  # without a logged-in screen (ssh, CI) `open` fails, and that must not fail the install.
   postflight do
-    system_command "/usr/bin/open", args: ["-a", "#{appdir}/Utter.app"]
+    Kernel.system("/usr/bin/open", "-a", "#{appdir}/Utter.app", out: File::NULL, err: File::NULL)
   end
 
   uninstall quit: "com.exowatt.utter"
