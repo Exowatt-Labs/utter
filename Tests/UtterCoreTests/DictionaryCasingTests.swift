@@ -63,6 +63,16 @@ private func word(_ canonical: String, _ heardAs: [String] = [], enabled: Bool =
         #expect(corrector.correct("see novadb.io").text == "see novadb.io")
     }
 
+    @Test func joinsATermTheEngineSplitWithAHyphenOrADot() {
+        let r = corrector.correct("ask zor-blex and Nova-DB's team, not novadb.io or co-met")
+        #expect(r.text == "ask Zorblex and NovaDB's team, not novadb.io or co-met")
+        #expect(r.corrections == [
+            Correction(from: "zor-blex", to: "Zorblex", kind: .alias),
+            Correction(from: "Nova-DB's", to: "NovaDB's", kind: .alias),
+        ])
+        #expect(corrector.correct("zor-blexx and co-op").text == "zor-blexx and co-op")
+    }
+
     @Test func disabledTermsAndAlreadyRightTextDoNothing() {
         #expect(corrector.correct("quillo").text == "quillo")
         #expect(corrector.correct("NovaDB and Zorblex").corrections.isEmpty)

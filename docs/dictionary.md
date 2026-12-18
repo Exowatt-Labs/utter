@@ -46,7 +46,8 @@ Case and punctuation around a corrected word are kept, possessives too ("exalean
 
 After the port, one more step of Utter's own (`Casing.swift`) puts a term's capitalization back when
 the engine wrote the right word in the wrong case ("novadb" -> NovaDB, "/Deploy-App" ->
-`/deploy-app`, "night owl" -> Night Owl). It only does this for terms whose spelling says the case
+`/deploy-app`, "night owl" -> Night Owl), and joins a term the engine split with a hyphen or a dot
+("zor-blex" -> Zorblex). It only does this for terms whose spelling says the case
 matters: capitals inside the word or phrase, all caps (unless the word is everyday English, so a
 term `IT` never changes "it"), slash commands, and words that are not common English. A term that
 is a common word ("Comet") leaves "the comet" alone.

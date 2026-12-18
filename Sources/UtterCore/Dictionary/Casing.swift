@@ -3,7 +3,8 @@
 //
 // Puts a dictionary term's own capitalization back when the engine wrote the right word in the
 // wrong case: "novadb" -> NovaDB, "/Deploy-App" -> /deploy-app. Only for terms whose spelling says
-// the case matters:
+// the case matters (the same terms are also put back together when the engine split them with a
+// hyphen or a dot: "nova-db" -> NovaDB):
 //   - capitals inside the word or phrase (NovaDB, iMessage, Night Owl),
 //   - all caps (AWS), unless the word is everyday English (a term "IT" never turns "it" into "IT"),
 //   - slash commands,
@@ -23,7 +24,10 @@ enum Casing {
     struct Table: Sendable {
         /// By the lowercased core of the first chunk; longer rules first.
         var rules: [String: [Rule]] = [:]
-        var isEmpty: Bool { rules.isEmpty }
+        /// One-word terms by their letters and digits only, for spellings the engine split with a
+        /// hyphen or a dot ("nova-db" -> NovaDB), which the ported passes never look at.
+        var joined: [String: String] = [:]
+        var isEmpty: Bool { rules.isEmpty && joined.isEmpty }
     }
 
     static func table(_ terms: [DictionaryTerm]) -> Table {
@@ -34,6 +38,10 @@ enum Casing {
             guard head.isEmpty, !chunks.isEmpty, chunks.allSatisfy({ !$0.core.isEmpty }) else { continue }
             let keys = chunks.map { $0.core.lowercased() }
             table.rules[keys[0], default: []].append(Rule(chunks: chunks, keys: keys))
+            if t.kind == .word, chunks.count == 1, chunks[0].lead.isEmpty, chunks[0].trail.isEmpty,
+               chunks[0].core.unicodeScalars.allSatisfy(JSString.isAlnum) {
+                table.joined[Phonetic.normalizeWord(chunks[0].core)] = chunks[0].core
+            }
         }
         for k in table.rules.keys { table.rules[k]!.sort { $0.chunks.count > $1.chunks.count } }
         return table
@@ -64,6 +72,10 @@ enum Casing {
         var i = 0
         while i < chunks.count {
             guard let (rule, differs) = match(table, chunks, i) else {
+                if let fixed = rejoin(table, chunks[i].core) {
+                    changes.append(Correction(from: chunks[i].core, to: fixed, kind: .alias))
+                    chunks[i].core = fixed
+                }
                 i += 1
                 continue
             }
@@ -109,6 +121,16 @@ enum Casing {
             if ok { return (rule, differs) }
         }
         return nil
+    }
+
+    /// "nova-db" -> "NovaDB", "Nova-DB's" -> "NovaDB's": a word split by hyphens, dots or underscores
+    /// that is a dictionary term once joined. Nil for anything else.
+    private static func rejoin(_ table: Table, _ core: String) -> String? {
+        let word = bare(core)
+        let parts = JSString.split(word) { "-_.\u{2010}\u{2011}".unicodeScalars.contains($0) }
+        guard parts.count > 1, parts.allSatisfy({ !$0.isEmpty && $0.unicodeScalars.allSatisfy(JSString.isAlnum) }),
+              let term = table.joined[Phonetic.normalizeWord(word)] else { return nil }
+        return term + (word.utf16.count < core.utf16.count ? String(String.UnicodeScalarView(core.unicodeScalars.suffix(2))) : "")
     }
 
     private static func bare(_ s: String) -> String {
