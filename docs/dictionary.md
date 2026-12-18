@@ -43,8 +43,16 @@ conservative:
    that is not common. Words cased on purpose ("iMessage") are left alone.
 
 Case and punctuation around a corrected word are kept, possessives too ("exalean's" -> "Exaline's").
-Each change is reported as a `Correction` (`alias`, `phonetic` or `command`) and stored with the
-transcript. `dictionary.phonetic: false` in the config turns pass 3 off.
+
+After the port, one more step of Utter's own (`Casing.swift`) puts a term's capitalization back when
+the engine wrote the right word in the wrong case ("novadb" -> NovaDB, "/Deploy-App" ->
+`/deploy-app`, "night owl" -> Night Owl). It only does this for terms whose spelling says the case
+matters: capitals inside the word or phrase, all caps (unless the word is everyday English, so a
+term `IT` never changes "it"), slash commands, and words that are not common English. A term that
+is a common word ("Comet") leaves "the comet" alone.
+
+Each change is reported as a `Correction` (`alias`, `phonetic`, `command` or `casing`) and stored
+with the transcript. `dictionary.phonetic: false` in the config turns pass 3 off.
 
 Build a `Corrector` once per dictionary change, not per dictation: it compiles lookup tables.
 

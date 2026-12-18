@@ -3,12 +3,13 @@ import Foundation
 /// One JSON style for everything Utter writes (spool, dictionary mirror, control socket, CLI
 /// `--json`): ISO 8601 dates with milliseconds, so a Transcript survives a round trip intact.
 public enum UtterJSON {
-    public static func encoder(pretty: Bool = false) -> JSONEncoder {
+    /// `timeZone` writes dates with that zone's offset instead of `Z` (exports people read: US Eastern).
+    public static func encoder(pretty: Bool = false, timeZone: TimeZone? = nil) -> JSONEncoder {
         let e = JSONEncoder()
         e.outputFormatting = pretty ? [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes] : [.sortedKeys, .withoutEscapingSlashes]
         e.dateEncodingStrategy = .custom { date, encoder in
             var c = encoder.singleValueContainer()
-            try c.encode(format(date))
+            try c.encode(timeZone.map { format(date, in: $0) } ?? format(date))
         }
         return e
     }
@@ -34,6 +35,20 @@ public enum UtterJSON {
         let secs = ms >= 0 ? ms / 1000 : (ms - 999) / 1000
         let base = Date(timeIntervalSince1970: Double(secs)).formatted(Date.ISO8601FormatStyle())
         return base.dropLast() + String(format: ".%03dZ", Int(ms - secs * 1000))
+    }
+
+    /// `2026-12-17T18:05:09.123-05:00`: the same instant as `format`, written in `zone` with its offset.
+    public static func format(_ date: Date, in zone: TimeZone) -> String {
+        let ms = Int64((date.timeIntervalSince1970 * 1000).rounded())
+        let secs = ms >= 0 ? ms / 1000 : (ms - 999) / 1000
+        let whole = Date(timeIntervalSince1970: Double(secs))
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let c = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: whole)
+        let offset = zone.secondsFromGMT(for: whole)
+        return String(format: "%04d-%02d-%02dT%02d:%02d:%02d.%03d%@%02d:%02d",
+                      c.year!, c.month!, c.day!, c.hour!, c.minute!, c.second!, Int(ms - secs * 1000),
+                      offset < 0 ? "-" : "+", abs(offset) / 3600, abs(offset) % 3600 / 60)
     }
 }
 

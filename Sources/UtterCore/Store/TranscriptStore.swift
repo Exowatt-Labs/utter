@@ -112,7 +112,8 @@ public actor TranscriptStore {
         try await !db.client().query("DELETE FROM transcripts WHERE id = \(id) RETURNING id").collect().isEmpty
     }
 
-    /// Oldest first. `jsonl` is one Transcript per line (UtterJSON); `md` is grouped by day in US Eastern.
+    /// Oldest first. `jsonl` is one Transcript per line (UtterJSON, dates with the US Eastern offset); `md` is
+    /// grouped by day in US Eastern.
     public func export(format: ExportFormat, since: Date? = nil, until: Date? = nil) async throws -> String {
         let rows = try await db.client().query("""
             SELECT \(unescaped: Self.columns) FROM transcripts
@@ -130,7 +131,7 @@ public actor TranscriptStore {
     // MARK: - Formatting
 
     static func jsonl(_ transcripts: [Transcript]) throws -> String {
-        let encoder = UtterJSON.encoder()
+        let encoder = UtterJSON.encoder(timeZone: Eastern.timeZone)
         return try transcripts.map { String(decoding: try encoder.encode($0), as: UTF8.self) + "\n" }.joined()
     }
 

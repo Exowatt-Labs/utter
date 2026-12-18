@@ -150,14 +150,15 @@ public actor HistoryService: TranscriptRecorder {
     }
 
     /// `fix` in the dictionary and, with `applyToLast`, re-run the corrector on the latest transcript's raw text
-    /// and store the new final text (the raw text is kept).
-    public func fix(wrong: String, right: String, applyToLast: Bool = false, source: String = "user")
+    /// and store the new final text (the raw text is kept). `phonetic` is the config's `dictionary.phonetic`, so
+    /// the re-run matches what dictation would do now.
+    public func fix(wrong: String, right: String, applyToLast: Bool = false, phonetic: Bool = true, source: String = "user")
         async throws -> FixResult {
         let term = try await dictionary.fix(wrong: wrong, right: right, source: source)
         guard applyToLast, var last = try await transcripts.latest().first else {
             return FixResult(term: term, transcript: nil)
         }
-        let (text, corrections) = Corrector(terms: try await dictionary.list()).correct(last.rawText)
+        let (text, corrections) = Corrector(terms: try await dictionary.list(), phonetic: phonetic).correct(last.rawText)
         try await transcripts.updateFinal(id: last.id, finalText: text, corrections: corrections)
         last.finalText = text
         last.corrections = corrections
@@ -177,7 +178,7 @@ public actor HistoryService: TranscriptRecorder {
         reconnecting = true
         Task {
             await self.reconnect()
-            await self.reconnectFinished()
+            self.reconnectFinished()
         }
     }
 

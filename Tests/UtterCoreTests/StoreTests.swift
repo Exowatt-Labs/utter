@@ -288,6 +288,14 @@ struct StorePostgresTests {
         #expect(fixed.transcript?.finalText == "ship it to Kubernetes")
         #expect(try await service.transcripts.get(id: t.id)?.finalText == "ship it to Kubernetes")
         #expect(try await service.transcripts.get(id: t.id)?.rawText == "ship it to cooper netties")
+
+        // The re-run follows dictionary.phonetic: off, a near miss by sound stays as heard.
+        let near = transcript("ping XLine now", raw: "ping XLine now")
+        #expect(await service.record(near) == .stored)
+        let off = try await service.fix(wrong: "exa lean", right: "Exaline", applyToLast: true, phonetic: false)
+        #expect(off.transcript?.finalText == "ping XLine now")
+        let on = try await service.fix(wrong: "exa lean", right: "Exaline", applyToLast: true, phonetic: true)
+        #expect(on.transcript?.finalText == "ping Exaline now")
         await service.close()
         try await StoreTestDB.drop()
     }
@@ -313,6 +321,20 @@ struct StoreOfflineTests {
             return
         }
         await #expect(throws: UtterError.self) { try await TranscriptStore(db: db).latest() }
+    }
+
+    @Test func jsonlDatesCarryTheEasternOffset() throws {
+        // 03:30:00.123 UTC on Dec 18 is 10:30 PM EST on Dec 17; in July New York is on EDT.
+        let winter = Transcript(createdAt: Date(timeIntervalSince1970: 1_797_564_600.123), rawText: "a", finalText: "late",
+                                engine: "whisper", model: "m", audioMs: 1, latencyMs: 1)
+        var summer = winter
+        summer.createdAt = Date(timeIntervalSince1970: 1_784_341_800)
+        let lines = try TranscriptStore.jsonl([winter, summer]).split(separator: "\n").map(String.init)
+        #expect(lines[0].contains("\"createdAt\":\"2026-12-17T22:30:00.123-05:00\""))
+        #expect(lines[1].contains("\"createdAt\":\"2026-07-17T22:30:00.000-04:00\""))
+        #expect(!lines.joined().contains("Z\""))
+        let back = try UtterJSON.decoder().decode(Transcript.self, from: Data(lines[0].utf8))
+        #expect(back.createdAt == winter.createdAt.roundedToMilliseconds())
     }
 
     @Test func markdownGroupsByEasternDay() {

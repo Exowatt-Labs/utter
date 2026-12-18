@@ -2,6 +2,7 @@
 // OnboardingWindow.swift. Copyright (c) 2026 Humanitas Labs. MIT License; see THIRD_PARTY_NOTICES.md.
 
 import AppKit
+import Combine
 import SwiftUI
 import UtterCore
 

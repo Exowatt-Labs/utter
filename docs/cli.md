@@ -42,7 +42,7 @@ it try to start Homebrew Postgres once if it is down, and exit 4 if it is still 
 | `history search <words> [same options]` | Full-text search (English stemming) over the final text. |
 | `history get <id>` | One transcript: time, app, engine, what was heard, which fixes applied, the text. |
 | `history delete <id>` | Delete one transcript for good. |
-| `history export [--format jsonl\|md] [--since] [--until] [-o file]` | JSON lines (one transcript per line) or Markdown grouped by day. Files are written 0600. |
+| `history export [--format jsonl\|md] [--since] [--until] [-o file]` | JSON lines (one transcript per line, times with the US Eastern offset) or Markdown grouped by day. Files are written 0600. |
 
 `--since` and `--until` take `2026-12-17`, `2026-12-17T09:30`, a full ISO 8601 time with offset,
 a relative age (`30m`, `24h`, `7d`, `2w`), or `today` / `yesterday`. Dates and times without an
@@ -57,7 +57,7 @@ list` prints.
 | `dict add <term> [--heard-as text]... [--kind word\|command]` | Add a word, or a slash command (`/deploy`; the kind is inferred from the slash). Adding an existing term merges the heard-as spellings. |
 | `dict fix <wrong> <right> [--last]` | Utter wrote `<wrong>`, you meant `<right>`: `<right>` becomes a term if it is new and `<wrong>` one of its heard-as spellings. Future dictation is corrected; the running app reloads at once. `--last` also re-corrects the latest transcript from its raw text (the raw text is kept). |
 | `dict remove <term>` | Remove a term and its heard-as spellings. |
-| `dict test <text>` | Run the corrector on some text and show which rules fired (alias, phonetic, command). Saves nothing. |
+| `dict test <text>` | Run the corrector on some text and show which rules fired (alias, phonetic, command, casing). Saves nothing. |
 | `dict import <file\|->` | Merge terms from JSON: `[{"canonical": "kubectl", "heardAs": ["cube control"], "kind": "word"}]`. `heardAs` and `kind` are optional. |
 | `dict export [-o file]` | The same format, sorted. It is always JSON, with or without `--json`. |
 

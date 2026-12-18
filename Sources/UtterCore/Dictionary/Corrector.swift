@@ -12,6 +12,8 @@ import Foundation
 public final class Corrector: Sendable {
     let dictionary: CompiledDictionary
     let phonetic: Bool
+    /// The last step, after the ported passes: a term's own capitalization (Casing.swift).
+    let casing: Casing.Table
 
     /// `phonetic` off keeps commands and heard-as spellings only (config `dictionary.phonetic`).
     public convenience init(terms: [DictionaryTerm], phonetic: Bool = true) {
@@ -35,17 +37,19 @@ public final class Corrector: Sendable {
             }
         }
         self.init(dictionary: CompiledDictionary(words: words, sources: [Vocabulary.Source(commands: commands)], commandAliases: commandAliases),
-                  phonetic: phonetic)
+                  phonetic: phonetic, casing: Casing.table(enabled))
     }
 
-    init(dictionary: CompiledDictionary, phonetic: Bool = true) {
+    init(dictionary: CompiledDictionary, phonetic: Bool = true, casing: Casing.Table = Casing.Table()) {
         self.dictionary = dictionary
         self.phonetic = phonetic
+        self.casing = casing
     }
 
     public func correct(_ text: String) -> (text: String, corrections: [Correction]) {
         let r = Correct.run(text, dictionary, bySound: phonetic)
-        return (r.text, r.changes.map { Correction(from: $0.from, to: $0.to, kind: Corrector.kind($0.kind)) })
+        let cased = Casing.run(r.text, casing)
+        return (cased.text, r.changes.map { Correction(from: $0.from, to: $0.to, kind: Corrector.kind($0.kind)) } + cased.changes)
     }
 
     /// "/run-tests", " run-tests " -> "run-tests".

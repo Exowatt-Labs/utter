@@ -97,7 +97,7 @@ enum ToolCatalog {
       inputSchema: object(["term": string("Canonical spelling of the term to remove.")], required: ["term"]), annotations: destroys),
     Tool(
       name: "test_correction",
-      description: "Run the dictionary corrector on some text without saving anything. Returns the corrected text and each rule that fired (from, to, kind: alias, phonetic or command). Use it to check a fix_word or add_word change.",
+      description: "Run the dictionary corrector on some text without saving anything. Returns the corrected text and each rule that fired (from, to, kind: alias, phonetic, command or casing). Use it to check a fix_word or add_word change.",
       inputSchema: object(["text": string("Text as a speech engine might have produced it.")], required: ["text"]), annotations: readOnly),
     Tool(
       name: "get_config",

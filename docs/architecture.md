@@ -75,7 +75,8 @@ nothing listens on the socket.
 
 ## JSON and time
 
-Everything Utter writes as JSON uses `UtterJSON` (sorted keys, ISO 8601 UTC with milliseconds).
+Everything Utter writes as JSON uses `UtterJSON` (sorted keys, ISO 8601 UTC with milliseconds;
+`history export` writes the same instants with the US Eastern offset).
 `Transcript` and `DictionaryTerm` keep their dates on the millisecond grid so they round-trip
 exactly through JSON and Postgres. User-facing times are shown in US Eastern.
 

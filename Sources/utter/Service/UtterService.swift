@@ -178,7 +178,8 @@ actor UtterService {
   /// The store infers the kind (/name is a command), reuses an existing term case-insensitively
   /// and rewrites the mirror; the app is pinged to reload at once.
   func fix(wrong: String, right: String, applyToLast: Bool) async throws -> FixResult {
-    let r = try await history().fix(wrong: wrong, right: right, applyToLast: applyToLast, source: source)
+    let phonetic = try config().dictionary.phonetic
+    let r = try await history().fix(wrong: wrong, right: right, applyToLast: applyToLast, phonetic: phonetic, source: source)
     return FixResult(wrong: wrong.trimmingCharacters(in: .whitespacesAndNewlines), right: r.term.canonical,
                      term: r.term, lastTranscript: r.transcript, appReloaded: pingReload())
   }
