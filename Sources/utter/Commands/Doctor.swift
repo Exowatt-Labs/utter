@@ -134,13 +134,25 @@ struct Doctor: UtterCommand {
       var why = s.error ?? "unreachable"
       if case .unavailable(let reason) = state { why = reason }
       checks.append(.init(name: "database", state: .fail, detail: "\(s.database): \(why)",
-                          fix: fix ? "`brew services start postgresql@18` and check `brew services list`" : "`utter doctor --fix` starts Postgres and creates the database"))
+                          fix: Self.databaseFix(config: config, why: why, fixed: fix)))
     }
     if s.spoolLines > 0 {
       checks.append(.init(name: "spool", state: .warn, detail: "\(Fmt.count(s.spoolLines, "transcript")) waiting in \(Paths.spoolFile.path)",
                           fix: s.reachable ? "lines Postgres rejected stay there; see the file" : "they are saved when Postgres is back"))
     }
     return checks
+  }
+
+  static func databaseFix(config: Config, why: String, fixed: Bool) -> String {
+    let managed = (try? DatabaseLocation(url: config.history.databaseURL))?.isManaged ?? false
+    if managed {
+      if ManagedPostgres.binDirectory() == nil { return "`brew install postgresql@18`, then `utter doctor --fix`" }
+      return fixed ? "see \(ManagedPostgres.logFile.path)" : "`utter doctor --fix` starts Utter's Postgres and creates the database"
+    }
+    if why.contains("Password") || why.contains("password") || why.contains("authentication") {
+      return "that server wants a password: put it in history.databaseURL, or `utter config set history.databaseURL \"\"` to let Utter run its own Postgres"
+    }
+    return fixed ? "`brew services start postgresql@18` and check `brew services list`" : "`utter doctor --fix` starts Postgres and creates the database"
   }
 
   static func modelCheck(service: UtterService, config: Config, fix: Bool, progress: EngineProgressHandler?) async -> DoctorCheck {

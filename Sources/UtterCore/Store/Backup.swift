@@ -4,7 +4,8 @@ import Foundation
 public enum Backup {
     /// Homebrew's postgresql@18 pg_dump first (it matches the server Utter uses), then PATH.
     public static func pgDumpPath() -> String? {
-        var candidates = ["/opt/homebrew/opt/postgresql@18/bin/pg_dump", "/usr/local/opt/postgresql@18/bin/pg_dump"]
+        var candidates = ManagedPostgres.binDirectory().map { [$0 + "/pg_dump"] } ?? []
+        candidates += ["/opt/homebrew/opt/postgresql@18/bin/pg_dump", "/usr/local/opt/postgresql@18/bin/pg_dump"]
         let path = ProcessInfo.processInfo.environment["PATH"] ?? ""
         candidates += path.split(separator: ":").map { "\($0)/pg_dump" }
         candidates += ["/opt/homebrew/bin/pg_dump", "/usr/local/bin/pg_dump"]
@@ -15,9 +16,11 @@ public enum Backup {
     /// (an older one on PATH can't read a newer dump).
     public static func restoreCommand(databaseURL: String, dump: URL) -> String {
         let tool = pgDumpPath().map { ($0 as NSString).deletingLastPathComponent + "/pg_restore" } ?? "pg_restore"
-        let database = (try? DatabaseLocation(url: databaseURL).database) ?? "utter"
+        let location = try? DatabaseLocation(url: databaseURL)
+        let database = location?.database ?? "utter"
         let quote = { (s: String) in s.contains(where: { " '\"$\\".contains($0) }) ? "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" : s }
-        return "\(quote(tool)) --clean --if-exists -d \(quote(database)) \(quote(dump.path))"
+        let host = location.map { $0.isManaged ? " -h \(quote($0.host))" : "" } ?? ""
+        return "\(quote(tool)) --clean --if-exists\(host) -d \(quote(database)) \(quote(dump.path))"
     }
 
     /// Writes the dump to `path` (default: `utter-<ET timestamp>.dump` in the current directory) and returns it.

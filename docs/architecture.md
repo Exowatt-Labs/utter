@@ -83,6 +83,7 @@ and WER against a one-shot pass.
 | `~/.config/utter/config.json` | Settings. Validated on load; unknown keys are errors. The app watches it and reloads. |
 | `~/Library/Application Support/Utter/Models/` | Model files. |
 | `~/Library/Application Support/Utter/dictionary.json` | Mirror of the dictionary table. |
+| `~/Library/Application Support/Utter/Postgres/` | Utter's own Postgres when `history.databaseURL` is empty: `data/` (the cluster), the Unix socket (mode 0700, no TCP) and `server.log`. The app starts it at launch and stops it when it quits; the CLI starts it when it needs it. |
 | `~/Library/Application Support/Utter/spool.jsonl` | Transcripts waiting for Postgres (0600). |
 | `~/Library/Application Support/Utter/control.sock` | The app's control socket (0600). |
 

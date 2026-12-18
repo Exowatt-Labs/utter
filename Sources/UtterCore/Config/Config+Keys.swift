@@ -136,10 +136,13 @@ extension Config {
         range("insert.restoreDelayMs", insert.restoreDelayMs, 0...10_000)
         range("live.intervalMs", live.intervalMs, 50...5000)
 
-        if let u = URLComponents(string: history.databaseURL), ["postgres", "postgresql"].contains(u.scheme ?? ""), !(u.host ?? "").isEmpty {
+        let dbURL = history.databaseURL.trimmingCharacters(in: .whitespaces)
+        if dbURL.isEmpty || dbURL == "managed" {
+            // Utter's own server
+        } else if let u = URLComponents(string: dbURL), ["postgres", "postgresql"].contains(u.scheme ?? ""), !(u.host ?? "").isEmpty {
             // ok
         } else {
-            p.append("history.databaseURL must look like postgres://localhost:5432/utter, got \"\(history.databaseURL)\"")
+            p.append("history.databaseURL must be empty (Utter's own Postgres) or look like postgres://localhost:5432/utter, got \"\(history.databaseURL)\"")
         }
         range("history.retentionDays", history.retentionDays, 1...36_500)
         if history.maxBytes < 1_048_576 { p.append("history.maxBytes must be at least 1048576 (1 MiB), got \(history.maxBytes)") }

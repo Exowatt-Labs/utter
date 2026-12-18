@@ -29,8 +29,10 @@ swift test --filter ConfigTests   # run the tests for what you changed
 ```
 
 - `UTTER_HOME=/some/dir` moves config and app data under one directory (tests, a second instance).
-- Postgres: native only (Homebrew `postgresql@18` on localhost:5432). Never containers. Tests use
-  a throwaway database named `utter_test_<something>` and drop it.
+- Postgres: native only, never containers. By default Utter runs its own cluster with the Homebrew
+  `postgresql@18` binaries (`ManagedPostgres`: Application Support, Unix socket only); a
+  `history.databaseURL` points it at a server instead. Store tests use a server on localhost:5432
+  and a throwaway database named `utter_test_<something>` that they drop.
 - Never use the macOS Keychain. Secrets live in 0600 files or env vars (`UTTER_OPENAI_API_KEY`).
 - This repo is public: no internal hostnames, IPs, keys, people's names or private word lists in
   code, tests, fixtures or docs.

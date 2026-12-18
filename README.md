@@ -21,15 +21,16 @@ brew install --cask exowatt-labs/exowatt/utter
 ```
 
 That's the whole install. It puts `Utter.app` in Applications and the `utter` command-line tool in
-Homebrew's `bin`, installs PostgreSQL 18 for the history if you don't have it, and opens the app.
-Utter starts Postgres (`brew services`), creates its database `utter` and downloads its speech model
-by itself. Already running Postgres on `localhost:5432`? Utter uses that one. If Postgres is ever
+Homebrew's `bin`, installs the PostgreSQL 18 binaries if you don't have them, and opens the app.
+Utter then sets up everything else by itself: it runs its own private Postgres for the history (in
+`~/Library/Application Support/Utter/Postgres`, on a Unix socket only, so it never touches another
+Postgres you run or any port), and downloads its speech model. If the history database is ever
 down, dictation still works and transcripts wait in a local spool file until it is back.
 
 Update with `brew upgrade --cask utter` (the app reopens). Without Homebrew, download
 `Utter-<version>-arm64.zip` from [Releases](https://github.com/Exowatt-Labs/utter/releases): it is
-signed and notarized; drag `Utter.app` to Applications (history then needs a Postgres on
-`localhost:5432`).
+signed and notarized; drag `Utter.app` to Applications (the history then needs
+`brew install postgresql@18`, or a server in `history.databaseURL`).
 
 ## First launch
 
@@ -170,8 +171,12 @@ Backup and restore:
 
 ```sh
 utter db backup ~/Backups/utter.dump        # pg_dump -Fc; prints the matching restore command
-"$(brew --prefix postgresql@18)/bin/pg_restore" --clean --if-exists -d utter ~/Backups/utter.dump
+"$(brew --prefix postgresql@18)/bin/pg_restore" --clean --if-exists \
+  -h ~/Library/Application\ Support/Utter/Postgres -d utter ~/Backups/utter.dump
 ```
+
+Prefer your own Postgres server? `utter config set history.databaseURL postgres://localhost:5432/utter`
+(Utter creates the database); set it back to `""` for Utter's own.
 
 Restore with the `pg_restore` from the same PostgreSQL as the server: an older one first on your
 `PATH` can't read the dump.
@@ -188,6 +193,7 @@ says which one. `utter config list` shows every key.
 | `live.typing` | `true` | Type settled words into the focused app as you talk. |
 | `live.preview` | `true` | Show the words so far in the recording pill. |
 | `live.intervalMs` | `250` | How often to re-transcribe while recording (50-5000). |
+| `history.databaseURL` | `""` | Empty: Utter's own Postgres. Or a server, `postgres://user@host:5432/utter`. |
 | `audio.inputDevice` | `""` | Microphone name or UID; empty follows the system default (`utter mic use`). |
 
 ## CLI and MCP

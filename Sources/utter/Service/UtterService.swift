@@ -70,7 +70,7 @@ actor UtterService {
     let h = HistoryService(config: c)
     if case .unavailable(let why) = await h.start(startServer: true) {
       await h.close()
-      throw CLIError(.databaseUnavailable, "Postgres is unavailable at \(Redact.url(c.history.databaseURL)): \(why) (see `utter doctor`)")
+      throw CLIError(.databaseUnavailable, "Postgres is unavailable at \((try? DatabaseLocation(url: c.history.databaseURL))?.redacted ?? Redact.url(c.history.databaseURL)): \(why) (see `utter doctor`)")
     }
     connected = h
     connectedURL = c.history.databaseURL

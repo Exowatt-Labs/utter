@@ -98,7 +98,9 @@ public struct Config: Codable, Sendable, Equatable {
 
     public struct History: Codable, Sendable, Equatable {
         public var enabled = true
-        public var databaseURL = "postgres://localhost:5432/utter"
+        /// Empty: Utter runs its own Postgres (a private cluster in Application Support, Unix
+        /// socket only; see ManagedPostgres). Or a server: postgres://localhost:5432/utter.
+        public var databaseURL = ""
         public var retentionDays = 18
         public var maxBytes: Int64 = 10_737_418_240
         public init() {}

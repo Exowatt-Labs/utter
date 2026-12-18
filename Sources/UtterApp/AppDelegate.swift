@@ -23,6 +23,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         state?.shutdown()
+        // Utter's own Postgres runs while the app does (an upgrade or uninstall quits the app).
+        if let config = state?.config, config.history.enabled,
+           (try? DatabaseLocation(url: config.history.databaseURL))?.isManaged == true {
+            ManagedPostgres.stop()
+        }
     }
 }
 

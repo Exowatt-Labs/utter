@@ -11,8 +11,21 @@ public struct DatabaseLocation: Sendable, Equatable {
     public var password: String?
     public var database: String
     public var requireTLS: Bool
+    /// Utter's own server (`history.databaseURL` empty): `host` is its socket directory.
+    public var isManaged = false
 
     public init(url: String) throws {
+        let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || trimmed == "managed" {
+            host = ManagedPostgres.socketDirectory
+            port = ManagedPostgres.port
+            user = NSUserName()
+            password = nil
+            database = "utter"
+            requireTLS = false
+            isManaged = true
+            return
+        }
         guard let parts = URLComponents(string: url), let scheme = parts.scheme,
               scheme == "postgres" || scheme == "postgresql" else {
             throw UtterError.invalidConfig("history.databaseURL must look like postgres://localhost:5432/utter")
@@ -28,12 +41,20 @@ public struct DatabaseLocation: Sendable, Equatable {
     }
 
     /// Only a server on this Mac may be started with `brew services`.
-    public var isLocal: Bool { ["localhost", "127.0.0.1", "::1"].contains(host) }
+    public var isLocal: Bool { isManaged || ["localhost", "127.0.0.1", "::1"].contains(host) }
 
     /// The URL without the password, safe to show in status output.
-    public var redacted: String { "postgres://\(user)@\(host):\(port)/\(database)" }
+    public var redacted: String {
+        isManaged ? "Utter's Postgres (\(host))" : "postgres://\(user)@\(host):\(port)/\(database)"
+    }
 
     func connectionConfiguration(database: String) throws -> PostgresConnection.Configuration {
+        if isManaged {
+            var config = PostgresConnection.Configuration(unixSocketPath: ManagedPostgres.socketPath, username: user,
+                                                          password: nil, database: database)
+            config.options.connectTimeout = .seconds(3)
+            return config
+        }
         let tls: PostgresConnection.Configuration.TLS =
             requireTLS ? .require(try NIOSSLContext(configuration: .makeClientConfiguration())) : .disable
         var config = PostgresConnection.Configuration(
@@ -43,6 +64,13 @@ public struct DatabaseLocation: Sendable, Equatable {
     }
 
     func clientConfiguration() -> PostgresClient.Configuration {
+        if isManaged {
+            var config = PostgresClient.Configuration(unixSocketPath: ManagedPostgres.socketPath, username: user,
+                                                      password: nil, database: database)
+            config.options.connectTimeout = .seconds(3)
+            config.options.maximumConnections = 4
+            return config
+        }
         var config = PostgresClient.Configuration(
             host: host, port: port, username: user, password: password, database: database,
             tls: requireTLS ? .require(.makeClientConfiguration()) : .disable)
@@ -57,7 +85,7 @@ public struct DatabaseLocation: Sendable, Equatable {
 public actor Database {
     public enum State: Sendable, Equatable {
         case ready
-        /// Postgres is unreachable even after one `brew services start postgresql@18`; callers spool.
+        /// Postgres is unreachable even after one start attempt; callers spool.
         case unavailable(String)
     }
 
@@ -175,6 +203,13 @@ public actor Database {
         } catch let error as PSQLError where error.serverInfo != nil {
             throw error // the server answered (auth, permissions): starting it won't help
         } catch {
+            if location.isManaged {
+                guard startServer, !triedBrewStart else { throw error }
+                triedBrewStart = true
+                try await ManagedPostgres.start()
+                try await Self.waitForServer(location, seconds: 10)
+                return try await ensureDatabase(location, startServer: false)
+            }
             guard startServer, location.isLocal, !triedBrewStart, let brew = Self.brewWithPostgres() else { throw error }
             triedBrewStart = true
             _ = try? await Self.run(brew, ["services", "start", "postgresql@18"], timeout: 30)
