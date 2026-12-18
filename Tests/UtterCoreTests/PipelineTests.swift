@@ -70,8 +70,8 @@ private actor FakeRecorder: TranscriptRecorder {
         let out = try await pipeline.process(speech, target: .init(bundleId: "com.example.editor", name: "Editor"))
         let t = out.transcript
         #expect(t.rawText == "ship it to cooper netties")
-        #expect(t.engine == "phonon")
-        #expect(t.model == "Phonon-2")
+        #expect(t.engine == "parakeet")
+        #expect(t.model == "parakeet-tdt-0.6b-v3")
         #expect(t.audioMs == 1000)
         #expect(t.appBundleId == "com.example.editor")
         #expect(t.appName == "Editor")
