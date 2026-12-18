@@ -15,7 +15,8 @@ import Testing
       "cleanup": {"enabled": false, "baseURL": "", "model": "", "apiKeyFile": "", "prompt": ""},
       "insert": {"method": "paste", "restoreClipboard": true, "restoreDelayMs": 400},
       "history": {"enabled": true, "databaseURL": "postgres://localhost:5432/utter", "retentionDays": 18, "maxBytes": 10737418240},
-      "ui": {"showPill": true, "sounds": false, "launchAtLogin": true}
+      "ui": {"showPill": true, "sounds": false, "launchAtLogin": true},
+      "live": {"enabled": true, "typing": true, "preview": true, "intervalMs": 250}
     }
     """
 
@@ -34,6 +35,19 @@ import Testing
         #expect(parsed == Config())
         // Same keys and values both ways, nothing extra in the defaults.
         #expect(try ConfigValue.parse(Data(Self.specJSON.utf8)) == Config().tree)
+    }
+
+    /// A config written before live dictation existed loads with live on, and the interval is checked.
+    @Test func liveDefaultsAndValidation() throws {
+        let old = try ConfigStore.decode(Data(#"{"engine": {"active": "parakeet"}, "ui": {"sounds": true}}"#.utf8))
+        #expect(old.live == Config.Live())
+        #expect(old.live.enabled && old.live.typing && old.live.preview && old.live.intervalMs == 250)
+        var c = Config()
+        try c.set("live.typing", "false")
+        try c.set("live.intervalMs", "500")
+        #expect(!c.live.typing && c.live.intervalMs == 500)
+        #expect(message { try c.set("live.intervalMs", "10") }.contains("live.intervalMs must be between 50 and 5000"))
+        #expect(message { _ = try ConfigStore.decode(Data(#"{"live": {"interval": 100}}"#.utf8)) }.contains("live.intervalMs"))
     }
 
     @Test func defaultsRoundTrip() throws {
@@ -135,7 +149,7 @@ import Testing
         #expect(c == before, "a failed set leaves the config unchanged")
 
         #expect(Config.keys.contains("engine.openai.timeoutSeconds"))
-        #expect(Config.keys.count == 31)
+        #expect(Config.keys.count == 35)
     }
 
     @Test func saveIsAtomicAndPrivate() throws {

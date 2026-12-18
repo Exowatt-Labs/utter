@@ -10,6 +10,7 @@ public struct Config: Codable, Sendable, Equatable {
     public var insert = Insert()
     public var history = History()
     public var ui = UI()
+    public var live = Live()
 
     public init() {}
 
@@ -98,6 +99,20 @@ public struct Config: Codable, Sendable, Equatable {
         public var databaseURL = "postgres://localhost:5432/utter"
         public var retentionDays = 18
         public var maxBytes: Int64 = 10_737_418_240
+        public init() {}
+    }
+
+    /// Live dictation: transcribe while you talk, type words as they settle.
+    public struct Live: Codable, Sendable, Equatable {
+        /// Transcribe while recording. Off: one pass over the whole recording after the key is released.
+        public var enabled = true
+        /// Type settled words into the focused app as you talk (key events, no clipboard). Off: the
+        /// text is pasted after the key is released (`insert.method`). LLM cleanup implies off.
+        public var typing = true
+        /// Show the words so far in the recording pill.
+        public var preview = true
+        /// How often to re-transcribe while recording.
+        public var intervalMs = 250
         public init() {}
     }
 

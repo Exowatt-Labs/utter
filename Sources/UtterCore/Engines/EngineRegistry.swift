@@ -67,6 +67,9 @@ public actor EngineRegistry {
     private var generation: [String: Int] = [:]
     private var inFlight = 0
     private var pending: Config?
+    /// The latest hints each engine was given, reused by `keepWarm`.
+    private var lastHints: [String: PromptHints] = [:]
+    private var lastUse = Date.distantPast
 
     public init(config: Config, modelsDir: URL = Paths.modelsDir, progress: EngineProgressHandler? = nil) {
         self.config = config
@@ -127,6 +130,7 @@ public actor EngineRegistry {
         guard Config.Engine.ids.contains(id) else {
             throw UtterError.engineUnavailable("unknown engine \(id); use one of \(Config.Engine.ids.joined(separator: ", "))")
         }
+        if try instance(id) is any TimedSTTEngine { return RegisteredTimedEngine(id: id, registry: self) }
         return RegisteredEngine(id: id, registry: self)
     }
 
@@ -188,17 +192,45 @@ public actor EngineRegistry {
     public func transcribe(_ audio: AudioBuffer16k, prompt: PromptHints, engine id: String? = nil) async throws -> Transcription {
         let id = id ?? activeID
         let model = model(of: id)
+        let text = try await using(id, prompt) { try await $0.transcribe(audio, prompt: prompt) }
+        return Transcription(text: text, engine: id, model: model)
+    }
+
+    /// Text with word timings from engine `id`; throws when it has none.
+    public func transcribeTimed(_ audio: AudioBuffer16k, prompt: PromptHints, engine id: String? = nil) async throws -> TimedTranscription {
+        let id = id ?? activeID
+        return try await using(id, prompt) { e in
+            guard let timed = e as? any TimedSTTEngine else {
+                throw UtterError.engineUnavailable("\(id) gives no word timings")
+            }
+            return try await timed.transcribeTimed(audio, prompt: prompt)
+        }
+    }
+
+    /// Runs the active engine once on a second of silence when it is loaded and has been idle for
+    /// `idle` seconds. macOS pages out a model nobody touched for hours (a 1.6 GB Whisper model
+    /// then takes seconds to come back on the next dictation); a pass every few minutes keeps it
+    /// resident. Remote engines are skipped. The result is discarded; nothing is played.
+    public func keepWarm(ifIdleFor idle: TimeInterval) async {
+        let id = activeID
+        guard id != "openai", states[id] == .ready, inFlight == 0, Date().timeIntervalSince(lastUse) >= idle else { return }
+        let silence = AudioBuffer16k(samples: [Float](repeating: 0, count: AudioBuffer16k.sampleRate))
+        _ = try? await transcribe(silence, prompt: lastHints[id] ?? .none, engine: id)
+    }
+
+    private func using<T: Sendable>(_ id: String, _ prompt: PromptHints, _ work: (any STTEngine) async throws -> T) async throws -> T {
         inFlight += 1
         defer {
             inFlight -= 1
+            lastUse = Date()
             if inFlight == 0, let next = pending {
                 pending = nil
                 apply(next)
             }
         }
         try await prepare(id)
-        let text = try await instance(id).transcribe(audio, prompt: prompt)
-        return Transcription(text: text, engine: id, model: model)
+        lastHints[id] = prompt
+        return try await work(try instance(id))
     }
 
     /// Puts engine `id`'s model on disk: from a local file or folder when `source` is given
@@ -241,7 +273,9 @@ public actor EngineRegistry {
         for id in Config.Engine.ids where changed[id] == true || (old.engine.active != new.engine.active && id != new.engine.active) {
             evict(id)
         }
-        if old.engine.active != new.engine.active { warm() }
+        // A new active engine, or new settings for it (which evicted it): load it now, not on the
+        // next dictation.
+        if old.engine.active != new.engine.active || changed[new.engine.active] == true { warm() }
     }
 
     private func evict(_ id: String) {
@@ -262,6 +296,22 @@ private struct RegisteredEngine: STTEngine {
 
     func transcribe(_ audio: AudioBuffer16k, prompt: PromptHints) async throws -> String {
         try await registry.transcribe(audio, prompt: prompt, engine: id).text
+    }
+}
+
+/// `RegisteredEngine` for an engine with word timings.
+private struct RegisteredTimedEngine: TimedSTTEngine {
+    let id: String
+    let registry: EngineRegistry
+
+    func prepare() async throws { try await registry.prepare(id) }
+
+    func transcribe(_ audio: AudioBuffer16k, prompt: PromptHints) async throws -> String {
+        try await registry.transcribe(audio, prompt: prompt, engine: id).text
+    }
+
+    func transcribeTimed(_ audio: AudioBuffer16k, prompt: PromptHints) async throws -> TimedTranscription {
+        try await registry.transcribeTimed(audio, prompt: prompt, engine: id)
     }
 }
 

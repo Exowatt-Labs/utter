@@ -134,6 +134,7 @@ extension Config {
         }
 
         range("insert.restoreDelayMs", insert.restoreDelayMs, 0...10_000)
+        range("live.intervalMs", live.intervalMs, 50...5000)
 
         if let u = URLComponents(string: history.databaseURL), ["postgres", "postgresql"].contains(u.scheme ?? ""), !(u.host ?? "").isEmpty {
             // ok

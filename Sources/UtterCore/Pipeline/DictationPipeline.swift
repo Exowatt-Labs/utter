@@ -182,6 +182,41 @@ public actor DictationPipeline {
         )
     }
 
+    // MARK: - Live dictation
+
+    /// A live dictation over audio still being captured, with the active engine, the dictionary
+    /// hints and the corrector as they are now. Call `start()` on it.
+    public func live(
+        source: any LiveAudioSource,
+        onCommit: @escaping @Sendable (LiveTranscriber.Commit) -> Void,
+        onPreview: (@Sendable (String) -> Void)? = nil
+    ) async throws -> LiveTranscriber {
+        if terms == nil { await reloadDictionary() }
+        let config = self.config
+        let engine = try await engineFor(config.engine.active)
+        let useDictionary = config.dictionary.enabled
+        let hints = useDictionary && Self.wantsHints(engine.id, config)
+            ? PromptBuilder.hints(for: terms ?? [], maxTerms: config.engine.whisper.promptMaxTerms) : .none
+        return LiveTranscriber(engine: engine, hints: hints, corrector: useDictionary ? corrector : nil, source: source,
+                               settings: .init(intervalMs: config.live.intervalMs), onCommit: onCommit, onPreview: onPreview)
+    }
+
+    /// LLM cleanup of a live result when it is on (the text then goes in at key-up, not typed).
+    public func cleanup(_ text: String) async -> String {
+        guard config.cleanup.enabled else { return text }
+        let cleaned = await LLMCleanup(config: config.cleanup).clean(text).trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? text : cleaned
+    }
+
+    /// Keeps a finished live dictation (after its text went in, off the typing path).
+    public func keep(_ r: LiveTranscriber.Result, finalText: String, engine: String, startedAt: Date, latencyMs: Int,
+                     target: Target?) async -> (Transcript, PersistOutcome) {
+        let t = Transcript(createdAt: startedAt, rawText: r.rawText, finalText: finalText, corrections: r.corrections,
+                           engine: engine, model: Self.modelName(engine, config), audioMs: r.audioMs, latencyMs: latencyMs,
+                           appBundleId: target?.bundleId, appName: target?.name)
+        return (t, await recorder.record(t))
+    }
+
     // MARK: - Helpers
 
     /// Each engine has its own switch for decode-time hints.
@@ -203,7 +238,7 @@ public actor DictationPipeline {
         }
     }
 
-    public static func peak(_ samples: [Float]) -> Float {
+    public static func peak<C: Collection>(_ samples: C) -> Float where C.Element == Float {
         samples.reduce(0) { max($0, abs($1)) }
     }
 
