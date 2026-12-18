@@ -93,8 +93,8 @@ in at key-up through the clipboard, which is restored afterwards (`insert.method
 
 | engine | what it is | speed (warm, Apple M5) | accuracy |
 |---|---|---|---|
-| `phonon` (default) | Phonon-2 (a Parakeet TDT v3 derivative) on the Neural Engine, on device | fastest: about 10 ms for a few seconds of speech | lowest of the local engines; no vocabulary hints, the dictionary corrects afterwards |
-| `parakeet` | NVIDIA Parakeet TDT v3 through Core ML (FluidAudio), on device | about 50 ms | better; dictionary words bias the decoder |
+| `parakeet` (default) | NVIDIA Parakeet TDT v3 through Core ML (FluidAudio), on device | about 50 ms per pass | good; dictionary words bias the decoder; best for live dictation |
+| `phonon` | Phonon-2 (a Parakeet TDT v3 derivative) on the Neural Engine, on device | fastest: about 10 ms for a few seconds of speech | lowest of the local engines; no vocabulary hints; with live dictation it can drop stretches of speech, so use it with `live.enabled false` |
 | `whisper` | whisper.cpp large-v3-turbo with Metal, on device | about 0.5 s | most accurate; dictionary words go in as a prompt |
 | `openai` | any OpenAI-compatible `/audio/transcriptions` endpoint | your server's | your model's; opt-in, audio leaves the Mac only when you pick this engine |
 

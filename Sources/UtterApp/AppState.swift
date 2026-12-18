@@ -575,8 +575,9 @@ final class AppState: ObservableObject {
                 }
             }
             let pipeline = self.pipeline
-            let engine = live.engineID, started = session.started
+            let requested = live.engineID, started = session.started, registry = self.registry
             Task {
+                let engine = await registry.lastServed(for: requested)
                 let (transcript, persisted) = await pipeline.keep(result, finalText: finalText, engine: engine, startedAt: started,
                                                                   latencyMs: latencyMs, target: target)
                 remember(transcript)

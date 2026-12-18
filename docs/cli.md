@@ -88,7 +88,7 @@ are a modifier alone (`right_option`, `left_option`, `right_command`, `fn`, `rig
 
 | command | what it does |
 |---|---|
-| `engine list` | `phonon` (default; fastest, about 10 ms), `parakeet`, `whisper` (most accurate) and `openai`, which is active, and whether each is installed (or, for `openai`, configured). |
+| `engine list` | `parakeet` (default; best for live dictation), `phonon` (fastest per pass, about 10 ms; drops words when streaming), `whisper` (most accurate) and `openai`, which is active, and whether each is installed (or, for `openai`, configured). |
 | `engine use <id>` | Switch the active engine. `openai` needs `engine.openai.baseURL` and `engine.openai.model` first; it sends audio to that server. |
 | `engine download [id] [--from path]` | Download the model, with progress on stderr. `--from` installs a copy you already have: the `Phonon-2-CoreML` folder (`hf download FermionResearch/Phonon-2-CoreML`) or the Whisper `.bin` file (sha256 checked), or the Parakeet model folder. |
 | `engine prepare [id]` | Load the model once in this process to check it works, and print how long it took; for `phonon`, each step too. The first load of Phonon-2 in a program compiles it for the Neural Engine (about a minute for each of its 5, 10 and 15 s encoders); later loads take under a second. The app compiles its own copy at launch and meanwhile hands longer dictations to `parakeet` when that is installed. |

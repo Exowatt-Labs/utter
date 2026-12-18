@@ -92,6 +92,8 @@ public actor EngineRegistry {
     private var pending: Config?
     /// The latest hints each engine was given, reused by `keepWarm`.
     private var lastHints: [String: PromptHints] = [:]
+    /// Requested engine id -> the engine that last served it (parakeet stands in for phonon while it compiles).
+    private var servedBy: [String: String] = [:]
     private var lastUse = Date.distantPast
 
     public init(config: Config, modelsDir: URL = Paths.modelsDir, progress: EngineProgressHandler? = nil) {
@@ -244,6 +246,9 @@ public actor EngineRegistry {
         return Transcription(text: text, engine: used, model: model(of: used))
     }
 
+    /// The engine that last ran a request for `id` (itself unless a stand-in served it).
+    public func lastServed(for id: String) -> String { servedBy[id] ?? id }
+
     /// Text with word timings from engine `id`; throws when it has none.
     public func transcribeTimed(_ audio: AudioBuffer16k, prompt: PromptHints, engine id: String? = nil) async throws -> TimedTranscription {
         let id = id ?? activeID
@@ -283,6 +288,7 @@ public actor EngineRegistry {
         }
         let used = try await ready(id, forSeconds: seconds)
         lastHints[used] = prompt
+        servedBy[id] = used
         return (try await work(try instance(used)), used)
     }
 

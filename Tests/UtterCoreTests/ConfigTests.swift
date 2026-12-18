@@ -7,7 +7,7 @@ import Testing
     static let specJSON = """
     {
       "hotkey": {"key": "right_option", "mode": "hybrid", "holdThresholdMs": 300},
-      "engine": {"active": "phonon",
+      "engine": {"active": "parakeet",
         "whisper": {"model": "large-v3-turbo", "language": "en", "usePrompt": true, "promptMaxTerms": 60},
         "parakeet": {"useVocabulary": true},
         "openai": {"baseURL": "", "model": "", "apiKeyFile": "", "sendPrompt": true, "timeoutSeconds": 20}},
@@ -123,7 +123,7 @@ import Testing
         #expect(try c.value(at: "hotkey.key") == .string("right_option"))
         #expect(try c.value(at: "history.maxBytes") == .int(10_737_418_240))
         guard case .object(let engine) = try c.value(at: "engine") else { Issue.record("engine is a section"); return }
-        #expect(engine["active"] == .string("phonon"))
+        #expect(engine["active"] == .string("parakeet"))
 
         try c.set("hotkey.key", "ctrl+opt+space")
         try c.set("hotkey.holdThresholdMs", "500")

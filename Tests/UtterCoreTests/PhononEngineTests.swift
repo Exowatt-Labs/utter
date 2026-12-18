@@ -26,13 +26,14 @@ import Testing
     @Test func notInstalledAndDefault() async throws {
         let models = try scratchDir()
         defer { try? FileManager.default.removeItem(at: models) }
-        #expect(Config().engine.active == "phonon")
+        #expect(Config().engine.active == "parakeet")
         #expect(!PhononEngine.isInstalled(in: models))
         let engine = PhononEngine(modelsDir: models)
         #expect(!engine.canTranscribe(seconds: 1))
         #expect(engine.stage == "compiling 1/3")
         #expect(engine.loadSteps.isEmpty)
-        let info = try #require(await EngineRegistry(config: Config(), modelsDir: models).list().first)
+        var phononActive = Config(); phononActive.engine.active = "phonon"
+        let info = try #require(await EngineRegistry(config: phononActive, modelsDir: models).list().first)
         #expect(info.id == "phonon" && info.active && info.model == "Phonon-2" && info.status == "not downloaded")
     }
 

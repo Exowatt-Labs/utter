@@ -32,8 +32,9 @@ public struct Config: Codable, Sendable, Equatable {
     }
 
     public struct Engine: Codable, Sendable, Equatable {
-        /// `phonon` (fastest), `parakeet`, `whisper` (most accurate) or `openai`.
-        public var active = "phonon"
+        /// `parakeet` (default: best for live dictation), `phonon` (fastest per pass, drops words when
+        /// streaming), `whisper` (most accurate) or `openai`.
+        public var active = "parakeet"
         public var whisper = Whisper()
         public var parakeet = Parakeet()
         public var openai = OpenAI()
