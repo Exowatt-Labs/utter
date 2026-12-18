@@ -63,7 +63,7 @@ import Testing
 
     let all = try server.request(4, "tools/call", ["name": "get_config", "arguments": [String: Any]()])
     let config0 = try #require((all["structuredContent"] as? [String: Any])?["value"] as? [String: Any])
-    #expect(Set(config0.keys) == ["hotkey", "engine", "dictionary", "cleanup", "insert", "history", "ui"])
+    #expect(Set(config0.keys) == ["hotkey", "engine", "dictionary", "cleanup", "insert", "history", "ui", "live"])
 
     let key = try server.request(5, "tools/call", ["name": "get_config", "arguments": ["key": "hotkey.key"]])
     #expect((key["structuredContent"] as? [String: Any])?["value"] as? String == "right_option")

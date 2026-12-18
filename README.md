@@ -74,10 +74,11 @@ password field has focus.
 | `whisper` | whisper.cpp large-v3-turbo with Metal, on device | about 0.5 s | most accurate; dictionary words go in as a prompt |
 | `openai` | any OpenAI-compatible `/audio/transcriptions` endpoint | your server's | your model's; opt-in, audio leaves the Mac only when you pick this engine |
 
-Each local engine downloads its model on first use (Phonon-2 about 345 MB, Parakeet about 460 MB,
-Whisper 1.6 GB). The first launch also compiles Phonon-2 for the Neural Engine, which takes about
-three minutes once; until it is done, Parakeet (when installed) takes the dictations Phonon can't
-yet, and the menu says `compiling 1/3, using parakeet`.
+Phonon and Parakeet download their models on first use (about 345 and 460 MB); Whisper's (1.6 GB)
+comes with `utter engine download whisper` or the Download button in Settings. The first launch
+also compiles Phonon-2 for the Neural Engine, which takes about three minutes once; until it is
+done, Parakeet (when installed) takes the dictations Phonon can't yet, and the menu says
+`compiling 1/3, using parakeet`.
 
 ```sh
 utter engine list
