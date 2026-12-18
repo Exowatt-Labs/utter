@@ -41,7 +41,7 @@ enum Human {
   static func status(_ s: AppStatus) -> String {
     var lines = [
       "Utter \(s.version) (pid \(s.pid)): \(s.state.rawValue)",
-      "engine       \(s.engine) \(s.model)\(s.engineReady ? "" : " (loading)")",
+      "engine       \(s.engine) \(s.model)\(s.engineReady ? "" : " (\(s.engineStatus ?? "loading"))")",
       "hotkey       \(s.hotkey) (\(s.mode.rawValue))",
       "history      \(s.database)\(s.spooled > 0 ? ", \(s.spooled) spooled" : "")",
     ]

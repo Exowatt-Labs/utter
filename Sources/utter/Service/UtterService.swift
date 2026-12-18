@@ -295,11 +295,12 @@ actor UtterService {
   }
 
   /// Puts the engine's model on this Mac: downloaded, or installed `from` a local copy
-  /// (whisper: the .bin file, sha256 checked; parakeet: the model folder).
+  /// (whisper: the .bin file, sha256 checked; parakeet: the model folder; phonon: the
+  /// Phonon-2-CoreML folder, sha256 checked).
   func download(engine: String?, from: String?, progress: EngineProgressHandler?) async throws -> EngineDownload {
     let c = try config()
     let id = try engine.map(Self.engineID) ?? c.engine.active
-    let source = try from.map { try existingPath($0, directoryOK: id == "parakeet") }
+    let source = try from.map { try existingPath($0, directoryOK: id == "parakeet" || id == "phonon") }
     let registry = EngineRegistry(config: c, progress: progress)
     try await registry.download(id, from: source)
     // The running app loads the new model now, not at the next dictation.
@@ -316,7 +317,9 @@ actor UtterService {
     try await Self.requireInstalled(id, registry)
     let start = Date()
     try await registry.prepare(id)
-    return EnginePrepare(engine: id, model: await registry.model(of: id), ready: true, ms: Self.ms(since: start))
+    let ms = Self.ms(since: start)
+    let steps = await registry.loadSteps(id)
+    return EnginePrepare(engine: id, model: await registry.model(of: id), ready: true, ms: ms, steps: steps.isEmpty ? nil : steps)
   }
 
   /// Engine + corrector on a file, the way dictation does it, without inserting or saving.
@@ -344,6 +347,7 @@ actor UtterService {
   /// Same switches as DictationPipeline: each engine has its own flag for decode-time hints.
   static func wantsHints(_ id: String, _ c: Config) -> Bool {
     switch id {
+    case "phonon": return false  // no decode-time vocabulary; the corrector still runs
     case "whisper": return c.engine.whisper.usePrompt
     case "parakeet": return c.engine.parakeet.useVocabulary
     default: return c.engine.openai.sendPrompt

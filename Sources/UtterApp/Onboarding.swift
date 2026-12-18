@@ -155,6 +155,7 @@ struct OnboardingView: View {
 
     private var modelSubtitle: String {
         switch state.config.engine.active {
+        case "phonon": return "Phonon \(PhononEngine.modelName)"
         case "whisper": return "Whisper \(state.config.engine.whisper.model)"
         case "parakeet": return "Parakeet \(ParakeetEngine.modelName)"
         default: return "OpenAI-compatible server"

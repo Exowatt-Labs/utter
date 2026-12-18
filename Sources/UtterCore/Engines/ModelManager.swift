@@ -171,6 +171,124 @@ public struct ModelManager: Sendable {
     }
 }
 
+// MARK: - Phonon-2
+
+extension ModelManager {
+    /// One file of a model folder, checked by size (cheap, `isInstalled`) and sha256 (on download and install).
+    public struct ModelFile: Sendable, Equatable {
+        public let path: String
+        public let sha256: String
+        public let bytes: Int64
+    }
+
+    /// FermionResearch/Phonon-2-CoreML, pinned to one revision: the files phonon-coreml reads, plus
+    /// the weights' license and notice (CC-BY-4.0 asks for attribution to travel with them).
+    public static let phononRepo = "FermionResearch/Phonon-2-CoreML"
+    public static let phononRevision = "48af304c8db8bcc25307c206c199612f48479954"
+    public static let phononFolder = "Phonon-2-CoreML"
+    public static let phononFiles: [ModelFile] = [
+        ModelFile(path: "manifest.json", sha256: "ab3fb5dfd3fc07b1d8a24379d04418f458d0443ba6359d3a5ab2f098a7d64089", bytes: 1_428),
+        ModelFile(path: "decoder.bin", sha256: "36fa7202dda85c603af60d930ab88d7e9f0d2a619490aff46f5384db924cfa70", bytes: 13_301_279),
+        ModelFile(path: "Phonon-2.mlpackage/Manifest.json", sha256: "6ebc9309aea0e16bda9c7558521fef6307fac0afba9a5b4959fea45ed7cd0429", bytes: 617),
+        ModelFile(path: "Phonon-2.mlpackage/Data/com.apple.CoreML/model.mlmodel",
+                  sha256: "4f6790ec94fe4429b10397c013563d0a51119953ff6d3da466bbcb23a25dee2a", bytes: 2_500_482),
+        ModelFile(path: "Phonon-2.mlpackage/Data/com.apple.CoreML/weights/weight.bin",
+                  sha256: "93aa991318a00ed492fdbb724e7bca4e6a69c6cf671ab4f14a14ef6101e7648b", bytes: 329_186_560),
+        ModelFile(path: "NOTICE", sha256: "b468a23a1ce2c5181ea4050432bb68713a6468ce2e452927228d24f3d56226be", bytes: 3_084),
+        ModelFile(path: "LICENSE-WEIGHTS-CC-BY-4.0.txt", sha256: "9ba9550ad48438d0836ddab3da480b3b69ffa0aac7b7878b5a0039e7ab429411", bytes: 18_657),
+    ]
+
+    /// `<models>/Phonon-2-CoreML`.
+    public var phononModelDir: URL { modelsDir.appendingPathComponent(Self.phononFolder, isDirectory: true) }
+
+    /// Every file is there with the expected size.
+    public var isPhononInstalled: Bool {
+        Self.phononFiles.allSatisfy { Self.size(of: phononModelDir.appendingPathComponent($0.path)) == $0.bytes }
+    }
+
+    /// Downloads the folder from Hugging Face file by file into `<folder>.download` (each file
+    /// resumes from its `.part` and is sha256-checked), then moves it into place.
+    @discardableResult
+    public func downloadPhonon(progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> URL {
+        let dest = phononModelDir
+        if isPhononInstalled {
+            progress(1)
+            return dest
+        }
+        try Paths.ensureDirectory(modelsDir)
+        let lock = try Self.lock(modelsDir)
+        defer { close(lock) }
+        if isPhononInstalled {
+            progress(1)
+            return dest
+        }
+        let staging = modelsDir.appendingPathComponent(Self.phononFolder + ".download", isDirectory: true)
+        let total = Self.phononFiles.reduce(0) { $0 + $1.bytes }
+        var done: Int64 = 0
+        for f in Self.phononFiles {
+            let file = staging.appendingPathComponent(f.path)
+            try Paths.ensureDirectory(file.deletingLastPathComponent())
+            if Self.size(of: file) == f.bytes, (try? Self.verify(file, sha256: f.sha256)) != nil {
+                done += f.bytes
+                continue
+            }
+            let part = file.appendingPathExtension("part")
+            let url = URL(string: "https://huggingface.co/\(Self.phononRepo)/resolve/\(Self.phononRevision)/\(f.path)")!
+            let before = done
+            try await Downloader(url: url, file: part, total: f.bytes) { p in
+                progress(Double(before + Int64(p * Double(f.bytes))) / Double(total))
+            }.run()
+            guard Self.size(of: part) == f.bytes else {
+                if (Self.size(of: part) ?? 0) > f.bytes { try? FileManager.default.removeItem(at: part) }
+                throw UtterError.io("model download stopped early; run it again to resume (\(part.path))")
+            }
+            do {
+                try Self.verify(part, sha256: f.sha256)
+            } catch {
+                try? FileManager.default.removeItem(at: part)
+                throw error
+            }
+            try Self.replace(file, with: part)
+            done += f.bytes
+        }
+        try Self.replace(dest, with: staging)
+        progress(1)
+        return dest
+    }
+
+    /// Installs a Phonon-2-CoreML folder already on disk (for example from `hf download`): each
+    /// file is sha256-checked, then cloned (APFS: instant, no extra space) or copied.
+    @discardableResult
+    public func installPhonon(from source: URL) throws -> URL {
+        let fm = FileManager.default
+        let dest = phononModelDir
+        if source.standardizedFileURL.path == dest.standardizedFileURL.path, isPhononInstalled { return dest }
+        for f in Self.phononFiles {
+            let file = source.appendingPathComponent(f.path)
+            guard fm.fileExists(atPath: file.path) else {
+                throw UtterError.engineUnavailable("\(source.path) is not a Phonon-2-CoreML folder: \(f.path) is missing")
+            }
+            try Self.verify(file, sha256: f.sha256)
+        }
+        try Paths.ensureDirectory(modelsDir)
+        let lock = try Self.lock(modelsDir)
+        defer { close(lock) }
+        let staging = modelsDir.appendingPathComponent(Self.phononFolder + ".installing", isDirectory: true)
+        try? fm.removeItem(at: staging)
+        for f in Self.phononFiles {
+            let to = staging.appendingPathComponent(f.path)
+            try Paths.ensureDirectory(to.deletingLastPathComponent())
+            do {
+                try fm.copyItem(at: source.appendingPathComponent(f.path), to: to)
+            } catch {
+                throw UtterError.io("cannot copy \(f.path) to \(to.path): \(error.localizedDescription)")
+            }
+        }
+        try Self.replace(dest, with: staging)
+        return dest
+    }
+}
+
 /// Streams one HTTP download into `file`, resuming from its current size with a Range request.
 private final class Downloader: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     let url: URL

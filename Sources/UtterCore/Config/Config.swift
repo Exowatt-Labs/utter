@@ -32,13 +32,13 @@ public struct Config: Codable, Sendable, Equatable {
     }
 
     public struct Engine: Codable, Sendable, Equatable {
-        /// `whisper`, `parakeet` or `openai`.
-        public var active = "whisper"
+        /// `phonon` (fastest), `parakeet`, `whisper` (most accurate) or `openai`.
+        public var active = "phonon"
         public var whisper = Whisper()
         public var parakeet = Parakeet()
         public var openai = OpenAI()
 
-        public static let ids = ["whisper", "parakeet", "openai"]
+        public static let ids = ["phonon", "parakeet", "whisper", "openai"]
 
         public init() {}
 

@@ -2,7 +2,7 @@ import Foundation
 
 /// A speech-to-text backend. Engines keep their model loaded after `prepare()`.
 public protocol STTEngine: Sendable {
-    /// `whisper`, `parakeet` or `openai`.
+    /// `phonon`, `parakeet`, `whisper` or `openai`.
     var id: String { get }
     /// Loads and warms the model. Safe to call more than once.
     func prepare() async throws
@@ -20,6 +20,8 @@ public struct AudioBuffer16k: Sendable, Equatable {
     }
 
     public var durationMs: Int { samples.count * 1000 / Self.sampleRate }
+
+    public var seconds: Double { Double(samples.count) / Double(Self.sampleRate) }
 }
 
 /// Decode-time hints built from the dictionary (see PromptBuilder).

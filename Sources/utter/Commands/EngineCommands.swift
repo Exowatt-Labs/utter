@@ -5,7 +5,7 @@ import UtterCore
 struct EngineCommand: AsyncParsableCommand {
   static let configuration = CommandConfiguration(
     commandName: "engine",
-    abstract: "Speech engines: whisper (local, default), parakeet (local), openai (your server, opt-in).",
+    abstract: "Speech engines: phonon (local, fastest, default), parakeet (local), whisper (local, most accurate), openai (your server, opt-in).",
     subcommands: [EngineListCommand.self, EngineUse.self, EngineDownloadCommand.self, EnginePrepareCommand.self])
 }
 
@@ -26,7 +26,7 @@ struct EngineListCommand: UtterCommand {
 struct EngineUse: UtterCommand {
   static let configuration = CommandConfiguration(commandName: "use", abstract: "Switch the active engine.")
   @OptionGroup var output: OutputOptions
-  @Argument(help: "whisper, parakeet or openai.") var engine: String
+  @Argument(help: "phonon, parakeet, whisper or openai.") var engine: String
 
   func execute() async throws {
     let r = try await UtterService(source: "user").setEngine(engine)
@@ -42,8 +42,8 @@ struct EngineDownloadCommand: UtterCommand {
   static let configuration = CommandConfiguration(
     commandName: "download", abstract: "Download the engine's model (default: the active engine).")
   @OptionGroup var output: OutputOptions
-  @Argument(help: "whisper or parakeet (default: active).") var engine: String?
-  @Option(help: "Install from a local copy instead: the whisper .bin file (sha256 checked) or the parakeet model folder.") var from: String?
+  @Argument(help: "phonon, parakeet or whisper (default: active).") var engine: String?
+  @Option(help: "Install from a local copy instead: the Phonon-2-CoreML folder or the whisper .bin file (sha256 checked), or the parakeet model folder.") var from: String?
 
   func execute() async throws {
     defer { ProgressLine.clear(json: output.json) }
@@ -55,15 +55,19 @@ struct EngineDownloadCommand: UtterCommand {
 
 struct EnginePrepareCommand: UtterCommand {
   static let configuration = CommandConfiguration(
-    commandName: "prepare", abstract: "Load the engine's model once here to check it works.")
+    commandName: "prepare", abstract: "Load the engine's model once here to check it works, and time each step.")
   @OptionGroup var output: OutputOptions
-  @Argument(help: "whisper, parakeet or openai (default: active).") var engine: String?
+  @Argument(help: "phonon, parakeet, whisper or openai (default: active).") var engine: String?
 
   func execute() async throws {
     let progress = ProgressLine.handler(json: output.json)
     let r = try await withService { try await $0.prepare(engine: engine, progress: progress) }
     ProgressLine.clear(json: output.json)
-    try Out.emit(r, json: output.json) { "\(r.engine) \(r.model) ready in \(r.ms) ms" }
+    try Out.emit(r, json: output.json) {
+      var lines = ["\(r.engine) \(r.model) ready in \(r.ms) ms"]
+      for s in r.steps ?? [] { lines.append("  \(Fmt.pad(s.step, 16)) \(s.ms) ms") }
+      return lines.joined(separator: "\n")
+    }
   }
 }
 
@@ -72,7 +76,7 @@ struct Transcribe: UtterCommand {
     abstract: "Transcribe a WAV file on this Mac with the engine and dictionary (nothing is inserted or saved).")
   @OptionGroup var output: OutputOptions
   @Argument(help: "Audio file (WAV; any rate, converted to 16 kHz mono).") var wav: String
-  @Option(help: "whisper, parakeet or openai (default: active).") var engine: String?
+  @Option(help: "phonon, parakeet, whisper or openai (default: active).") var engine: String?
 
   func execute() async throws {
     let progress = ProgressLine.handler(json: output.json)

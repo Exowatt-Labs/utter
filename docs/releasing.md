@@ -35,7 +35,7 @@ Delete a rehearsal tag when you are done with it: `git push origin :refs/tags/v0
 | `scripts/ci.sh build\|test` | push CI |
 | `scripts/swiftpm-prefetch.sh` | downloads SwiftPM binary artifacts with curl first (see below) |
 | `scripts/make-icon.sh` | regenerates `packaging/AppIcon.icns` from `packaging/icon/make-icon.swift` |
-| `packaging/Info.plist` | bundle id `com.exowatt.utter`, `LSUIElement`, microphone text, macOS 14 minimum; `__VERSION__` comes from the tag |
+| `packaging/Info.plist` | bundle id `com.exowatt.utter`, `LSUIElement`, microphone text, macOS 15 minimum (phonon-coreml needs it); `__VERSION__` comes from the tag |
 | `packaging/Utter.entitlements` | `com.apple.security.device.audio-input`, the one hardened-runtime exception the app needs |
 | `.woodpecker/ci.yaml`, `.woodpecker/release.yaml` | the CI pipelines (Woodpecker) |
 
@@ -49,7 +49,8 @@ Utter.app/Contents/
   Resources/AppIcon.icns
   Resources/*.bundle        SwiftPM resource bundles (Bundle.module finds them here)
   Frameworks/               libraries the executables load through @rpath (the Swift
-                            back-deployment library macOS 14 lacks)
+                            back-deployment library libswiftCompatibilitySpan); Phonon's decoder
+                            (PhononTDT.xcframework) is a static library linked into both executables
 ```
 
 The app executable is `UtterApp`, not `Utter`: APFS is case-insensitive by default, so

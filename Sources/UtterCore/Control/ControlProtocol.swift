@@ -96,6 +96,8 @@ public struct AppStatus: Codable, Sendable, Equatable {
     public var model: String
     /// False while the model is loading or missing.
     public var engineReady: Bool
+    /// What the engine is doing (`ready`, `loading`, `compiling 1/3, using parakeet`, ...).
+    public var engineStatus: String?
     public var hotkey: String
     public var mode: Config.Hotkey.Mode
     /// `ready`, `unavailable` or `disabled` (history off).
@@ -106,14 +108,15 @@ public struct AppStatus: Codable, Sendable, Equatable {
     public var pid: Int32
     public var permissions: PermissionStatus?
 
-    public init(state: DictationState, engine: String, model: String, engineReady: Bool, hotkey: String,
-                mode: Config.Hotkey.Mode, database: String, spooled: Int,
+    public init(state: DictationState, engine: String, model: String, engineReady: Bool, engineStatus: String? = nil,
+                hotkey: String, mode: Config.Hotkey.Mode, database: String, spooled: Int,
                 version: String = UtterVersion.current, pid: Int32 = ProcessInfo.processInfo.processIdentifier,
                 permissions: PermissionStatus? = nil) {
         self.state = state
         self.engine = engine
         self.model = model
         self.engineReady = engineReady
+        self.engineStatus = engineStatus
         self.hotkey = hotkey
         self.mode = mode
         self.database = database

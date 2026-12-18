@@ -1,5 +1,5 @@
 {
-  "originHash" : "712aa87df754c0db1a295f90daf023bb5afa4d4c2c89835c94babd6fdaad8a1a",
+  "originHash" : "6cfae1c092b7c617f7a36bbd9a7c4d8714aebc9353227406b6647d3adb6ccdff",
   "pins" : [
     {
       "identity" : "eventsource",
@@ -17,6 +17,15 @@
       "state" : {
         "revision" : "a4a2679591e9c9c2fa73c417f60c5cdc1930bdfb",
         "version" : "0.18.7"
+      }
+    },
+    {
+      "identity" : "phonon-coreml",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/fermionresearch/phonon-coreml",
+      "state" : {
+        "revision" : "bf59e574639b060e30ee1a3f9c0e003fed5744c8",
+        "version" : "1.1.2"
       }
     },
     {

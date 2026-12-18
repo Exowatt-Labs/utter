@@ -1,6 +1,6 @@
 # Utter: guide for agents and contributors
 
-Utter is a macOS menu-bar dictation app (Apple Silicon, macOS 14+), a CLI (`utter`) and an MCP
+Utter is a macOS menu-bar dictation app (Apple Silicon, macOS 15+), a CLI (`utter`) and an MCP
 server (`utter mcp`). Swift package, swift-tools 6.0.
 
 ## Layout

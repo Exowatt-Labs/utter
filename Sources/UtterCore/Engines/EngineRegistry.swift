@@ -19,9 +19,30 @@ public struct EngineProgress: Sendable, Equatable, Codable {
 
 public typealias EngineProgressHandler = @Sendable (EngineProgress) -> Void
 
+/// One timed step of a model load, for `utter engine prepare`.
+public struct EngineStep: Sendable, Equatable, Codable {
+    public var step: String
+    public var ms: Int
+
+    public init(step: String, ms: Int) {
+        self.step = step
+        self.ms = ms
+    }
+}
+
+/// An engine handle that may pass the work to another engine, and says which one transcribed.
+/// EngineRegistry's handles are: phonon hands audio to parakeet while it compiles on first launch.
+public protocol RoutedSTTEngine: STTEngine {
+    func transcribeRouted(_ audio: AudioBuffer16k, prompt: PromptHints) async throws -> EngineRegistry.Transcription
+}
+
 /// Builds engines from config and keeps the active one warm. A config change that touches the
 /// engines is applied only when no transcription is running (use `transcribe` here, not the
 /// engine directly, so the registry knows), and the new active engine is warmed right away.
+///
+/// Phonon's first load in a program compiles its encoder for the Neural Engine (about three
+/// minutes for all three functions; under a second afterwards). Until it is done, audio its loaded
+/// functions cannot take goes to parakeet when that model is installed, and `list()` says so.
 public actor EngineRegistry {
     public struct Info: Codable, Sendable, Equatable {
         public var id: String
@@ -33,7 +54,9 @@ public actor EngineRegistry {
         public var remote: Bool
         /// Loaded and warm in this process.
         public var ready: Bool
-        /// `ready`, `loading`, `installed`, `not downloaded`, `not configured` or `failed: <why>`.
+        /// `ready`, `loading`, `installed`, `not downloaded`, `not configured` or `failed: <why>`;
+        /// phonon says `compiling 1/3` or `downloading 40%` while it loads, plus `, using parakeet`
+        /// while parakeet stands in.
         public var status: String
 
         public init(id: String, model: String, installed: Bool, active: Bool, remote: Bool,
@@ -99,16 +122,20 @@ public actor EngineRegistry {
         Config.Engine.ids.map { id in
             let installed: Bool
             switch id {
+            case "phonon": installed = PhononEngine.isInstalled(in: modelsDir)
             case "whisper": installed = ModelManager(modelsDir: modelsDir).isInstalled(whisperModel: config.engine.whisper.model)
             case "parakeet": installed = ParakeetEngine.isInstalled(in: modelsDir)
             default: installed = !config.engine.openai.baseURL.isEmpty && !config.engine.openai.model.isEmpty
             }
-            let status: String
+            var status: String
             switch states[id] {
             case .ready: status = "ready"
-            case .loading: status = "loading"
+            case .loading: status = (cache[id] as? PhononEngine)?.stage ?? "loading"
             case .failed(let why): status = "failed: \(why)"
             case nil: status = installed ? "installed" : (id == "openai" ? "not configured" : "not downloaded")
+            }
+            if id == "phonon", id == activeID, states[id] != nil, states[id] != .ready, ParakeetEngine.isInstalled(in: modelsDir) {
+                status += ", using parakeet"
             }
             return Info(id: id, model: model(of: id), installed: installed, active: id == activeID,
                         remote: id == "openai", ready: states[id] == .ready, status: status)
@@ -117,6 +144,7 @@ public actor EngineRegistry {
 
     public func model(of id: String? = nil) -> String {
         switch id ?? activeID {
+        case "phonon": return PhononEngine.modelName
         case "whisper": return config.engine.whisper.model
         case "parakeet": return ParakeetEngine.modelName
         default: return config.engine.openai.model
@@ -139,6 +167,9 @@ public actor EngineRegistry {
         if let e = cache[id] { return e }
         let e: any STTEngine
         switch id {
+        case "phonon":
+            let relay = relay
+            e = PhononEngine(modelsDir: modelsDir, progress: { relay.send($0) })
         case "whisper":
             e = WhisperEngine(config: config.engine.whisper,
                               modelURL: ModelManager(modelsDir: modelsDir).whisperModelURL(config.engine.whisper.model))
@@ -174,6 +205,7 @@ public actor EngineRegistry {
         do {
             try await task.value
             if generation[id, default: 0] == gen { states[id] = .ready; preparing[id] = nil }
+            dropStandIn()
         } catch {
             if generation[id, default: 0] == gen { states[id] = .failed(error.localizedDescription); preparing[id] = nil }
             relay.send(EngineProgress(engine: id, phase: .failed, detail: "\(id): \(error.localizedDescription)"))
@@ -186,25 +218,41 @@ public actor EngineRegistry {
     public func warm() {
         let id = activeID
         Task { try? await self.prepare(id) }
+        if id == "phonon" { Task { await self.warmStandIn() } }
+    }
+
+    /// Phonon loads in under a second once compiled. If it is still loading after a few seconds,
+    /// this is a first launch: load parakeet (when installed) so long dictations need not wait.
+    private func warmStandIn() async {
+        try? await Task.sleep(for: .seconds(3))
+        guard activeID == "phonon", states["phonon"] != .ready, ParakeetEngine.isInstalled(in: modelsDir) else { return }
+        try? await prepare("parakeet")
+    }
+
+    /// What a dictation waits for before transcribing: the engine's load, except phonon's first
+    /// launch, which goes on in the background while `transcribe` routes around it.
+    public func prepareForUse(_ id: String? = nil) async throws {
+        let id = id ?? activeID
+        guard id == "phonon", states[id] != .ready else { return try await prepare(id) }
+        startPreparing(id)
     }
 
     /// Transcribes with engine `id` (default: the active one), loading it first if needed.
     public func transcribe(_ audio: AudioBuffer16k, prompt: PromptHints, engine id: String? = nil) async throws -> Transcription {
         let id = id ?? activeID
-        let model = model(of: id)
-        let text = try await using(id, prompt) { try await $0.transcribe(audio, prompt: prompt) }
-        return Transcription(text: text, engine: id, model: model)
+        let (text, used) = try await using(id, prompt, seconds: audio.seconds) { try await $0.transcribe(audio, prompt: prompt) }
+        return Transcription(text: text, engine: used, model: model(of: used))
     }
 
     /// Text with word timings from engine `id`; throws when it has none.
     public func transcribeTimed(_ audio: AudioBuffer16k, prompt: PromptHints, engine id: String? = nil) async throws -> TimedTranscription {
         let id = id ?? activeID
-        return try await using(id, prompt) { e in
+        return try await using(id, prompt, seconds: audio.seconds) { e in
             guard let timed = e as? any TimedSTTEngine else {
-                throw UtterError.engineUnavailable("\(id) gives no word timings")
+                throw UtterError.engineUnavailable("\(e.id) gives no word timings")
             }
             return try await timed.transcribeTimed(audio, prompt: prompt)
-        }
+        }.0
     }
 
     /// Runs the active engine once on a second of silence when it is loaded and has been idle for
@@ -214,11 +262,15 @@ public actor EngineRegistry {
     public func keepWarm(ifIdleFor idle: TimeInterval) async {
         let id = activeID
         guard id != "openai", states[id] == .ready, inFlight == 0, Date().timeIntervalSince(lastUse) >= idle else { return }
-        let silence = AudioBuffer16k(samples: [Float](repeating: 0, count: AudioBuffer16k.sampleRate))
-        _ = try? await transcribe(silence, prompt: lastHints[id] ?? .none, engine: id)
+        // Faint noise rather than zeros: phonon skips an all-zero buffer without running its model.
+        let quiet = AudioBuffer16k(samples: (0..<AudioBuffer16k.sampleRate).map { Float($0 % 7 - 3) * 0.0003 })
+        _ = try? await transcribe(quiet, prompt: lastHints[id] ?? .none, engine: id)
     }
 
-    private func using<T: Sendable>(_ id: String, _ prompt: PromptHints, _ work: (any STTEngine) async throws -> T) async throws -> T {
+    /// Runs `work` on the engine that takes `seconds` of audio for `id` now (see `ready`), and
+    /// says which one that was.
+    private func using<T: Sendable>(_ id: String, _ prompt: PromptHints, seconds: Double,
+                                    _ work: (any STTEngine) async throws -> T) async throws -> (T, String) {
         inFlight += 1
         defer {
             inFlight -= 1
@@ -227,10 +279,53 @@ public actor EngineRegistry {
                 pending = nil
                 apply(next)
             }
+            dropStandIn()
         }
-        try await prepare(id)
-        lastHints[id] = prompt
-        return try await work(try instance(id))
+        let used = try await ready(id, forSeconds: seconds)
+        lastHints[used] = prompt
+        return (try await work(try instance(used)), used)
+    }
+
+    /// The engine that takes this audio now: `id`, loaded. While phonon is still loading, whichever
+    /// is first able to: phonon (a loaded function holds the audio) or parakeet (installed and
+    /// loaded). Both compile on the Neural Engine on a first launch, so neither always wins.
+    /// Without parakeet, phonon waits for the function it needs.
+    private func ready(_ id: String, forSeconds seconds: Double) async throws -> String {
+        guard id == "phonon", states[id] != .ready else {
+            try await prepare(id)
+            return id
+        }
+        startPreparing(id)
+        guard let phonon = try instance(id) as? PhononEngine, ParakeetEngine.isInstalled(in: modelsDir) else { return id }
+        while !phonon.canTranscribe(seconds: seconds) {
+            switch states["parakeet"] {
+            case .ready?: return "parakeet"
+            case .failed?: return id
+            case nil: startPreparing("parakeet")
+            case .loading?: break
+            }
+            if case .failed? = states[id] {
+                try await prepare("parakeet")
+                return "parakeet"
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        return id
+    }
+
+    private func startPreparing(_ id: String) {
+        guard states[id] != .ready, preparing[id] == nil else { return }
+        Task { try? await self.prepare(id) }
+    }
+
+    /// Parakeet only stood in while phonon compiled: free its memory once phonon is ready and idle.
+    private func dropStandIn() {
+        if activeID == "phonon", states["phonon"] == .ready, inFlight == 0, cache["parakeet"] != nil { evict("parakeet") }
+    }
+
+    /// How long each step of engine `id`'s load took (phonon; empty for the others).
+    public func loadSteps(_ id: String) -> [EngineStep] {
+        (cache[id] as? PhononEngine)?.loadSteps ?? []
     }
 
     /// Puts engine `id`'s model on disk: from a local file or folder when `source` is given
@@ -238,6 +333,15 @@ public actor EngineRegistry {
     public func download(_ id: String, from source: URL? = nil) async throws {
         let relay = relay
         switch id {
+        case "phonon":
+            let models = ModelManager(modelsDir: modelsDir)
+            if let source {
+                try models.installPhonon(from: source)
+            } else {
+                try await models.downloadPhonon { f in
+                    relay.send(EngineProgress(engine: id, phase: .downloading, fraction: f, detail: "Downloading Phonon-2"))
+                }
+            }
         case "whisper":
             let name = config.engine.whisper.model
             let models = ModelManager(modelsDir: modelsDir)
@@ -288,26 +392,34 @@ public actor EngineRegistry {
 
 /// What `EngineRegistry.engine(_:)` hands out: the engine's id, with the work routed through the
 /// registry.
-private struct RegisteredEngine: STTEngine {
+private struct RegisteredEngine: RoutedSTTEngine {
     let id: String
     let registry: EngineRegistry
 
-    func prepare() async throws { try await registry.prepare(id) }
+    func prepare() async throws { try await registry.prepareForUse(id) }
 
     func transcribe(_ audio: AudioBuffer16k, prompt: PromptHints) async throws -> String {
         try await registry.transcribe(audio, prompt: prompt, engine: id).text
     }
+
+    func transcribeRouted(_ audio: AudioBuffer16k, prompt: PromptHints) async throws -> EngineRegistry.Transcription {
+        try await registry.transcribe(audio, prompt: prompt, engine: id)
+    }
 }
 
 /// `RegisteredEngine` for an engine with word timings.
-private struct RegisteredTimedEngine: TimedSTTEngine {
+private struct RegisteredTimedEngine: TimedSTTEngine, RoutedSTTEngine {
     let id: String
     let registry: EngineRegistry
 
-    func prepare() async throws { try await registry.prepare(id) }
+    func prepare() async throws { try await registry.prepareForUse(id) }
 
     func transcribe(_ audio: AudioBuffer16k, prompt: PromptHints) async throws -> String {
         try await registry.transcribe(audio, prompt: prompt, engine: id).text
+    }
+
+    func transcribeRouted(_ audio: AudioBuffer16k, prompt: PromptHints) async throws -> EngineRegistry.Transcription {
+        try await registry.transcribe(audio, prompt: prompt, engine: id)
     }
 
     func transcribeTimed(_ audio: AudioBuffer16k, prompt: PromptHints) async throws -> TimedTranscription {

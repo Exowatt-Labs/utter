@@ -77,6 +77,28 @@ Used for the Parakeet engine (Core ML).
 FluidAudio links NemoTextProcessing from https://github.com/FluidInference/text-processing-rs
 (Apache-2.0).
 
+## phonon-coreml
+
+Used for the Phonon engine (Core ML on the Neural Engine). Its greedy TDT decoder,
+PhononTDT.xcframework (a static library), is linked into the app and CLI.
+
+- Source: https://github.com/fermionresearch/phonon-coreml (1.1.2)
+- License: Apache-2.0 (full text in LICENSE)
+- Copyright 2026 Fermion Research
+
+## Phonon-2 model weights
+
+Not part of this repository or the app bundle: the Phonon engine downloads
+`FermionResearch/Phonon-2-CoreML` from Hugging Face on first use, together with its `NOTICE` and
+`LICENSE-WEIGHTS-CC-BY-4.0.txt`.
+
+- Model: https://huggingface.co/FermionResearch/Phonon-2-CoreML, Phonon-2 Core ML, Copyright 2026
+  Fermion Research
+- Derived from NVIDIA Parakeet TDT 0.6B v3 (https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3),
+  (c) NVIDIA Corporation
+- License: Creative Commons Attribution 4.0 International (CC-BY-4.0),
+  https://creativecommons.org/licenses/by/4.0/
+
 ## SCOWL word list
 
 The dictionary corrector ships a list of common English words derived from SCOWL (Spell Checker

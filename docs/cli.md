@@ -86,10 +86,10 @@ are a modifier alone (`right_option`, `left_option`, `right_command`, `fn`, `rig
 
 | command | what it does |
 |---|---|
-| `engine list` | `whisper`, `parakeet` and `openai`, which is active, and whether each is installed (or, for `openai`, configured). |
+| `engine list` | `phonon` (default; fastest, about 10 ms), `parakeet`, `whisper` (most accurate) and `openai`, which is active, and whether each is installed (or, for `openai`, configured). |
 | `engine use <id>` | Switch the active engine. `openai` needs `engine.openai.baseURL` and `engine.openai.model` first; it sends audio to that server. |
-| `engine download [id] [--from path]` | Download the model, with progress on stderr. `--from` installs a copy you already have: the Whisper `.bin` file (its sha256 is checked) or the Parakeet model folder. |
-| `engine prepare [id]` | Load the model once in this process to check it works, and print how long it took. |
+| `engine download [id] [--from path]` | Download the model, with progress on stderr. `--from` installs a copy you already have: the `Phonon-2-CoreML` folder (`hf download FermionResearch/Phonon-2-CoreML`) or the Whisper `.bin` file (sha256 checked), or the Parakeet model folder. |
+| `engine prepare [id]` | Load the model once in this process to check it works, and print how long it took; for `phonon`, each step too. The first load of Phonon-2 in a program compiles it for the Neural Engine (about a minute for each of its 5, 10 and 15 s encoders); later loads take under a second. The app compiles its own copy at launch and meanwhile hands longer dictations to `parakeet` when that is installed. |
 | `transcribe <wav> [--engine id]` | Engine plus corrector on a file, like dictation, but nothing is typed or saved and LLM cleanup is skipped. Prints the text; when the dictionary changed something, also what was heard and each fix. Timing goes to stderr. |
 
 ### Database
@@ -129,7 +129,7 @@ The shapes, by command:
 
 | command | object |
 |---|---|
-| `status` | `{running, status?: {state, engine, model, engineReady, hotkey, mode, database, spooled, version, pid, permissions?: {microphone, accessibility, inputMonitoring}}, hint?}` |
+| `status` | `{running, status?: {state, engine, model, engineReady, engineStatus?, hotkey, mode, database, spooled, version, pid, permissions?: {microphone, accessibility, inputMonitoring}}, hint?}` |
 | `start` `stop` `toggle` `cancel` | `{command, ok, status?, message?}` |
 | `dictate` | `{path, transcript?, message?}` |
 | `last`, `history get` | `{transcript}` |
@@ -150,7 +150,7 @@ The shapes, by command:
 | `engine list` | `{active, engines: [{id, model, installed, active, remote, ready, status}]}` |
 | `engine use` | `{active, previous, installed, appReloaded}` |
 | `engine download` | `{engine, model, path?, message}` |
-| `engine prepare` | `{engine, model, ready, ms}` |
+| `engine prepare` | `{engine, model, ready, ms, steps?: [{step, ms}]}` |
 | `transcribe` | `{path, engine, model, rawText, finalText, corrections, audioMs, latencyMs}` |
 | `db status` | `{enabled, status: {reachable, error?, database, databaseBytes?, rowCount?, oldest?, newest?, schemaVersion?, spoolLines}}` |
 | `db prune` | `{retentionDays, maxBytes, deletedRows, deletedByAge, deletedBySize, databaseBytes, vacuumed}` |

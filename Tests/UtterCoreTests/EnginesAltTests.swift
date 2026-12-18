@@ -259,13 +259,13 @@ func tempKeyFile(_ contents: String, mode: Int) throws -> String {
         config.engine.active = "parakeet"
         let registry = EngineRegistry(config: config, modelsDir: models)
         let infos = await registry.list()
-        #expect(infos.map(\.id) == ["whisper", "parakeet", "openai"])
-        #expect(infos.map(\.active) == [false, true, false])
-        #expect(infos.map(\.remote) == [false, false, true])
-        #expect(infos.map(\.status) == ["not downloaded", "not downloaded", "not configured"])
+        #expect(infos.map(\.id) == ["phonon", "parakeet", "whisper", "openai"])
+        #expect(infos.map(\.active) == [false, true, false, false])
+        #expect(infos.map(\.remote) == [false, false, false, true])
+        #expect(infos.map(\.status) == ["not downloaded", "not downloaded", "not downloaded", "not configured"])
         #expect(infos.allSatisfy { !$0.ready && !$0.installed })
         #expect(infos[1].model == "parakeet-tdt-0.6b-v3")
-        let json = String(decoding: try JSONEncoder().encode(infos[2]), as: UTF8.self)
+        let json = String(decoding: try JSONEncoder().encode(infos[3]), as: UTF8.self)
         #expect(json.contains("\"status\":\"not configured\""))
 
         await #expect(throws: UtterError.self) { try await registry.engine("nope") }
@@ -302,7 +302,7 @@ func tempKeyFile(_ contents: String, mode: Int) throws -> String {
         let r2 = try await registry.transcribe(AudioBuffer16k(samples: [0]), prompt: .none)
         #expect(r2 == .init(text: "from b", engine: "openai", model: "model-b"))
         #expect(try await handle.transcribe(AudioBuffer16k(samples: [0]), prompt: .none) == "from b")
-        let info = await registry.list()[2]
+        let info = try #require(await registry.list().first { $0.id == "openai" })
         #expect(info.ready && info.installed && info.status == "ready")
     }
 }

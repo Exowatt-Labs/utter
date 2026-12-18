@@ -140,7 +140,18 @@ public actor DictationPipeline {
         let hints = useDictionary && Self.wantsHints(engine.id, config) ? PromptBuilder.hints(
             for: terms ?? [], maxTerms: config.engine.whisper.promptMaxTerms
         ) : .none
-        let raw = try await engine.transcribe(audio, prompt: hints).trimmingCharacters(in: .whitespacesAndNewlines)
+        // The registry's handles say which engine did the work (parakeet stands in for phonon
+        // while phonon compiles on first launch); the transcript records that one.
+        var used = (engine: engine.id, model: Self.modelName(engine.id, config))
+        let heard: String
+        if let routed = engine as? RoutedSTTEngine {
+            let r = try await routed.transcribeRouted(audio, prompt: hints)
+            heard = r.text
+            used = (r.engine, r.model)
+        } else {
+            heard = try await engine.transcribe(audio, prompt: hints)
+        }
+        let raw = heard.trimmingCharacters(in: .whitespacesAndNewlines)
         let transcribed = clock()
         guard !raw.isEmpty else { throw DictationError.noSpeech }
 
@@ -163,8 +174,8 @@ public actor DictationPipeline {
             rawText: raw,
             finalText: text,
             corrections: corrections,
-            engine: engine.id,
-            model: Self.modelName(engine.id, config),
+            engine: used.engine,
+            model: used.model,
             audioMs: audio.durationMs,
             latencyMs: Self.ms(started, cleaned),
             appBundleId: target?.bundleId,
@@ -222,6 +233,8 @@ public actor DictationPipeline {
     /// Each engine has its own switch for decode-time hints.
     static func wantsHints(_ engine: String, _ config: Config) -> Bool {
         switch engine {
+        // Phonon has no decode-time vocabulary; the terms are for parakeet when it stands in.
+        case "phonon": return config.engine.parakeet.useVocabulary
         case "whisper": return config.engine.whisper.usePrompt
         case "parakeet": return config.engine.parakeet.useVocabulary
         case "openai": return config.engine.openai.sendPrompt
@@ -231,6 +244,7 @@ public actor DictationPipeline {
 
     public static func modelName(_ engine: String, _ config: Config) -> String {
         switch engine {
+        case "phonon": return PhononEngine.modelName
         case "whisper": return config.engine.whisper.model
         case "parakeet": return ParakeetEngine.modelName
         case "openai": return config.engine.openai.model

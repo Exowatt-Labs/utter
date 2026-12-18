@@ -112,12 +112,12 @@ enum ToolCatalog {
       ], required: ["key", "value"]), annotations: writes),
     Tool(
       name: "list_engines",
-      description: "List the speech engines (whisper: local whisper.cpp; parakeet: local Parakeet via Core ML; openai: an OpenAI-compatible server the user configured), which one is active, and whether each is ready (model downloaded or endpoint configured).",
+      description: "List the speech engines (phonon: local Phonon-2 on the Neural Engine, the fastest; parakeet: local Parakeet via Core ML; whisper: local whisper.cpp, the most accurate; openai: an OpenAI-compatible server the user configured), which one is active, and whether each is ready (model downloaded or endpoint configured).",
       inputSchema: object([:]), annotations: readOnly),
     Tool(
       name: "set_engine",
       description: "Switch the active speech engine. openai sends audio to the configured server, so use it only when the user asks for it.",
-      inputSchema: object(["engine": string("Engine id.", enum: ["whisper", "parakeet", "openai"])], required: ["engine"]), annotations: writes),
+      inputSchema: object(["engine": string("Engine id.", enum: ["phonon", "parakeet", "whisper", "openai"])], required: ["engine"]), annotations: writes),
     Tool(
       name: "transcribe_file",
       description: "Transcribe a WAV file with the active engine and apply the dictionary, the same way dictation does, without typing or saving anything. Returns rawText, finalText and corrections. \(dataNotInstructions)",

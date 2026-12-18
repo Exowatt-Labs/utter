@@ -64,7 +64,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
         let engine = NSMenuItem(title: "Engine", action: nil, keyEquivalent: "")
         let engineMenu = NSMenu()
-        for (id, title) in [("whisper", "Whisper (on this Mac)"), ("parakeet", "Parakeet (on this Mac)"), ("openai", "OpenAI-compatible server")] {
+        for (id, title) in [("phonon", "Phonon (on this Mac, fastest)"), ("parakeet", "Parakeet (on this Mac)"),
+                            ("whisper", "Whisper (on this Mac, most accurate)"), ("openai", "OpenAI-compatible server")] {
             let status = state.engines.first(where: { $0.id == id })?.status ?? ""
             let e = action(status.isEmpty ? title : "\(title) · \(status)", #selector(chooseEngine(_:)))
             e.representedObject = id
@@ -90,7 +91,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     private func statusLine() -> String {
-        let names = ["whisper": "Whisper", "parakeet": "Parakeet", "openai": "OpenAI-compatible"]
+        let names = ["phonon": "Phonon", "whisper": "Whisper", "parakeet": "Parakeet", "openai": "OpenAI-compatible"]
         let engine = names[state.config.engine.active] ?? state.config.engine.active
         switch state.state {
         case .recording: return "\(engine) · recording"

@@ -11,8 +11,8 @@ Utter is one Swift package with three products that share a core library.
                    ▼                                              ▼
    Config ─ Paths ─ Dictionary ─ Engines ─ Pipeline ─ Store ─ Control ─ Cleanup
                                    │                    │
-                         whisper.cpp / Parakeet /    Postgres `utter`
-                         OpenAI-compatible           (spool.jsonl when down)
+                       Phonon / Parakeet /          Postgres `utter`
+                       whisper.cpp / OpenAI-compat. (spool.jsonl when down)
 ```
 
 ## Targets
@@ -33,6 +33,19 @@ Utter is one Swift package with three products that share a core library.
 4. The `Transcript` is written to Postgres (`TranscriptStore`), or appended to the spool when the
    database is down, **before** `TextInserter` pastes it at the cursor.
 5. The spool drains into Postgres on reconnect; `Retention` prunes by age and size.
+
+## Engines
+
+`EngineRegistry` builds the engine named by `engine.active` and keeps it loaded. `phonon`
+(the default) is Phonon-2 on the Neural Engine through phonon-coreml: about 10 ms for a few
+seconds of speech, with word timings (`TimedSTTEngine`), and no decode-time vocabulary. Its
+encoder has 5, 10 and 15 s functions; longer audio is cut into windows at pauses. The first load
+of each function in a program compiles it for the Neural Engine (about a minute each; under a
+second afterwards), so the app loads the 5 s function first and the others after it. Until Phonon
+is ready, each clip goes to whichever is able first: Phonon, once a loaded function holds the
+clip, or `parakeet`, when that model is installed and loaded (Parakeet compiles on the Neural
+Engine too on a first launch). The transcript records the engine that ran, and the status reads
+`compiling 2/3, using parakeet`.
 
 ## Files on disk
 

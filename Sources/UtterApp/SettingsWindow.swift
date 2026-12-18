@@ -70,14 +70,13 @@ struct SettingsView: View {
 
             Section("Engine") {
                 Picker("Engine", selection: $model.draft.engine.active) {
-                    Text("Whisper (on this Mac)").tag("whisper")
+                    Text("Phonon (on this Mac, fastest)").tag("phonon")
                     Text("Parakeet (on this Mac)").tag("parakeet")
+                    Text("Whisper (on this Mac, most accurate)").tag("whisper")
                     Text("OpenAI-compatible server").tag("openai")
                 }
                 switch model.draft.engine.active {
-                case "whisper":
-                    ModelRow(state: state)
-                case "parakeet":
+                case "phonon", "parakeet", "whisper":
                     ModelRow(state: state)
                 default:
                     TextField("Server URL", text: $model.draft.engine.openai.baseURL, prompt: Text("https://host/v1"))

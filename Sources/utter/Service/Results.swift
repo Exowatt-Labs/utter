@@ -135,6 +135,8 @@ struct EnginePrepare: Codable, Sendable {
   var model: String
   var ready: Bool
   var ms: Int
+  /// Phonon: each step of the load (the package, then each encoder function).
+  var steps: [EngineStep]?
 }
 
 struct TranscribeResult: Codable, Sendable {

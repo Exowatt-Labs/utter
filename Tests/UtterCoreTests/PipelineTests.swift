@@ -25,6 +25,16 @@ private struct FakeEngine: STTEngine {
     }
 }
 
+/// A registry-style handle whose work another engine did (parakeet standing in for phonon).
+private struct StandInEngine: RoutedSTTEngine {
+    let id = "phonon"
+    func prepare() async throws {}
+    func transcribe(_ audio: AudioBuffer16k, prompt: PromptHints) async throws -> String { "hello" }
+    func transcribeRouted(_ audio: AudioBuffer16k, prompt: PromptHints) async throws -> EngineRegistry.Transcription {
+        EngineRegistry.Transcription(text: "hello from parakeet", engine: "parakeet", model: "parakeet-tdt-0.6b-v3")
+    }
+}
+
 /// Records what the pipeline asked it to keep, and when relative to the caller.
 private actor FakeRecorder: TranscriptRecorder {
     var kept: [Transcript] = []
@@ -60,8 +70,8 @@ private actor FakeRecorder: TranscriptRecorder {
         let out = try await pipeline.process(speech, target: .init(bundleId: "com.example.editor", name: "Editor"))
         let t = out.transcript
         #expect(t.rawText == "ship it to cooper netties")
-        #expect(t.engine == "whisper")
-        #expect(t.model == "large-v3-turbo")
+        #expect(t.engine == "phonon")
+        #expect(t.model == "Phonon-2")
         #expect(t.audioMs == 1000)
         #expect(t.appBundleId == "com.example.editor")
         #expect(t.appName == "Editor")
@@ -70,9 +80,16 @@ private actor FakeRecorder: TranscriptRecorder {
         // Persisted before the caller sees it.
         let kept = await recorder.kept
         #expect(kept.map(\.id) == [t.id])
-        // The dictionary reached the engine as a prompt.
+        // The dictionary reached the engine as a prompt (phonon ignores it; parakeet uses it when it stands in).
         #expect(seen.prompts.first?.terms.contains("Kubernetes") == true)
         #expect(seen.prepared == 1)
+    }
+
+    @Test func recordsTheEngineThatDidTheWork() async throws {
+        let pipeline = DictationPipeline(config: Config(), engine: { _ in StandInEngine() }, terms: { [] }, recorder: FakeRecorder())
+        let t = try await pipeline.run(speech, target: nil)
+        #expect(t.rawText == "hello from parakeet")
+        #expect(t.engine == "parakeet" && t.model == "parakeet-tdt-0.6b-v3")
     }
 
     @Test func dictionaryOffSendsNoHintsAndKeepsRawText() async throws {
@@ -94,6 +111,7 @@ private actor FakeRecorder: TranscriptRecorder {
     @Test func usePromptOffSendsNoHintsToWhisper() async throws {
         let seen = FakeEngine.Seen()
         var config = Config()
+        config.engine.active = "whisper"
         config.engine.whisper.usePrompt = false
         let pipeline = DictationPipeline(
             config: config,

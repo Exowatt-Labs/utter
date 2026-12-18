@@ -225,7 +225,8 @@ final class AppState: ObservableObject {
         engines = list
         guard let active = list.first(where: \.active) else { return }
         engineReady = active.ready
-        if let p = engineProgress, p.engine == active.id, p.phase == .downloading || p.phase == .compiling {
+        // Phonon's own status says more ("compiling 2/3, using parakeet") than the progress phase.
+        if let p = engineProgress, p.engine == active.id, p.phase == .downloading || p.phase == .compiling, active.id != "phonon" {
             engineStatus = p.fraction.map { "\(p.phase.rawValue) \(Int($0 * 100))%" } ?? p.phase.rawValue
         } else if active.status == "not downloaded" {
             engineStatus = "model not downloaded"
@@ -604,6 +605,7 @@ final class AppState: ObservableObject {
             engine: config.engine.active,
             model: DictationPipeline.modelName(config.engine.active, config),
             engineReady: engineReady,
+            engineStatus: engineStatus,
             hotkey: config.hotkey.key,
             mode: config.hotkey.mode,
             database: databaseState,

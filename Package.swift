@@ -21,7 +21,7 @@ let whisperFlags = ["-O3", "-fno-objc-arc", "-w"]
 
 let package = Package(
     name: "Utter",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS(.v15)],
     products: [
         .library(name: "UtterCore", targets: ["UtterCore"]),
         .executable(name: "UtterApp", targets: ["UtterApp"]),
@@ -32,6 +32,9 @@ let package = Package(
         .package(url: "https://github.com/vapor/postgres-nio", .upToNextMinor(from: "1.33.0")),
         .package(url: "https://github.com/modelcontextprotocol/swift-sdk", .upToNextMinor(from: "0.12.1")),
         .package(url: "https://github.com/FluidInference/FluidAudio", .upToNextMinor(from: "0.18.7")),
+        // Phonon-2 on the Neural Engine. Its decoder is a static library (PhononTDT.xcframework),
+        // linked into the executables, so there is no framework to embed or sign.
+        .package(url: "https://github.com/fermionresearch/phonon-coreml", exact: "1.1.2"),
     ],
     targets: [
         .target(
@@ -52,6 +55,7 @@ let package = Package(
                 "CWhisper",
                 .product(name: "PostgresNIO", package: "postgres-nio"),
                 .product(name: "FluidAudio", package: "FluidAudio"),
+                .product(name: "PhononCoreML", package: "phonon-coreml"),
             ],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),

@@ -14,7 +14,7 @@ Experimental. Expect rough edges and breaking changes before 1.0.
 
 ## Install
 
-Apple Silicon, macOS 14 (Sonoma) or later.
+Apple Silicon, macOS 15 (Sequoia) or later.
 
 ```sh
 brew install --cask exowatt-labs/exowatt/utter
@@ -67,13 +67,21 @@ password field has focus.
 
 ## Engines
 
-- `whisper` (default): whisper.cpp with Metal, on device.
-- `parakeet`: NVIDIA Parakeet TDT v3 through Core ML (FluidAudio), on device and faster.
-- `openai`: any OpenAI-compatible `/audio/transcriptions` endpoint. Opt-in; audio leaves the Mac
-  only when you pick this engine.
+| engine | what it is | speed (warm, Apple M5) | accuracy |
+|---|---|---|---|
+| `phonon` (default) | Phonon-2 (a Parakeet TDT v3 derivative) on the Neural Engine, on device | fastest: about 10 ms for a few seconds of speech | lowest of the local engines; no vocabulary hints, the dictionary corrects afterwards |
+| `parakeet` | NVIDIA Parakeet TDT v3 through Core ML (FluidAudio), on device | about 50 ms | better; dictionary words bias the decoder |
+| `whisper` | whisper.cpp large-v3-turbo with Metal, on device | about 0.5 s | most accurate; dictionary words go in as a prompt |
+| `openai` | any OpenAI-compatible `/audio/transcriptions` endpoint | your server's | your model's; opt-in, audio leaves the Mac only when you pick this engine |
+
+Each local engine downloads its model on first use (Phonon-2 about 345 MB, Parakeet about 460 MB,
+Whisper 1.6 GB). The first launch also compiles Phonon-2 for the Neural Engine, which takes about
+three minutes once; until it is done, Parakeet (when installed) takes the dictations Phonon can't
+yet, and the menu says `compiling 1/3, using parakeet`.
 
 ```sh
 utter engine list
+utter engine prepare phonon     # load (on first run: compile) now, and time each step
 utter engine download parakeet && utter engine use parakeet
 utter config set engine.openai.baseURL https://api.example.com/v1
 utter config set engine.openai.model whisper-1
@@ -172,9 +180,14 @@ See [docs/architecture.md](docs/architecture.md).
 
 ## License
 
+The Phonon-2 model weights (downloaded on first use, not in this repository) are
+[Phonon-2-CoreML](https://huggingface.co/FermionResearch/Phonon-2-CoreML) by Fermion Research,
+derived from NVIDIA's Parakeet TDT 0.6B v3, under
+[CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/).
+
 Original code is licensed under [Apache-2.0](LICENSE). See [NOTICE](NOTICE) and
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for third-party code (Parrot, whisper.cpp,
-FluidAudio, SCOWL) and its licenses.
+FluidAudio, phonon-coreml, SCOWL) and its licenses.
 
 ## Contributing
 

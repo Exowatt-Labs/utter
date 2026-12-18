@@ -13,7 +13,7 @@ cask "utter" do
   end
 
   depends_on arch: :arm64
-  depends_on macos: :sonoma
+  depends_on macos: :sequoia
 
   app "Utter.app"
   binary "#{appdir}/Utter.app/Contents/MacOS/utter"

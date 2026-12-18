@@ -68,7 +68,8 @@ for b in "$bin"/*.bundle; do
 done
 
 # Embed whatever the executables load through @rpath: SwiftPM dynamic products
-# (PackageFrameworks) and the toolchain's back-deployment Swift libraries (macOS 14 lacks them).
+# (PackageFrameworks) and the toolchain's back-deployment Swift libraries. PhononTDT (Phonon's decoder)
+# is a static library inside an xcframework, so it is linked into the executables.
 toolchain_lib="$(dirname "$(xcrun --find swift)")/../lib"
 embed() { # @rpath/<name> -> copied into Contents/Frameworks
   local name=$1 top=${1%%/*} src=""
