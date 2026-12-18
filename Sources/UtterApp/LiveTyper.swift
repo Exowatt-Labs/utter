@@ -74,19 +74,32 @@ final class LiveTyper {
 
     /// A private source with no flags: a nil source would inherit the modifiers the user is still
     /// holding (the hotkey).
-    private static let source = CGEventSource(stateID: .privateState)
+    private static let source: CGEventSource? = {
+        let s = CGEventSource(stateID: .privateState)
+        s?.userData = marker
+        return s
+    }()
+
+    /// Marks the keystrokes Utter types, so its own hotkey tap does not take them for the user
+    /// pressing another key while holding the hotkey (which cancels a dictation).
+    static let marker: Int64 = 0x5554_5452 // 'UTTR'
+
+    private static func post(_ down: CGEvent, _ up: CGEvent) {
+        for e in [down, up] {
+            e.flags = []
+            e.setIntegerValueField(.eventSourceUserData, value: marker)
+            e.post(tap: .cgSessionEventTap)
+        }
+    }
 
     static func post(_ string: String) {
         for chunk in LiveText.keyChunks(string) {
             var units = Array(chunk.utf16)
             guard let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
                   let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false) else { return }
-            down.flags = []
-            up.flags = []
             down.keyboardSetUnicodeString(stringLength: units.count, unicodeString: &units)
             up.keyboardSetUnicodeString(stringLength: units.count, unicodeString: &units)
-            down.post(tap: .cgSessionEventTap)
-            up.post(tap: .cgSessionEventTap)
+            post(down, up)
         }
     }
 
@@ -95,10 +108,7 @@ final class LiveTyper {
         for _ in 0..<count {
             guard let down = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: true),
                   let up = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false) else { return }
-            down.flags = []
-            up.flags = []
-            down.post(tap: .cgSessionEventTap)
-            up.post(tap: .cgSessionEventTap)
+            post(down, up)
         }
     }
 }

@@ -12,10 +12,17 @@ public enum LiveText {
     }
 
     /// How many leading words `a` and `b` share (LocalAgreement): the words two consecutive passes
-    /// both heard.
+    /// both heard. A single word they spell differently counts as shared when the two words after
+    /// it agree: a word an engine keeps respelling ("Watt", "Wat.", "Watch") would otherwise hold
+    /// back everything after it. The latest pass's spelling is the one committed.
     public static func agreed(_ a: [String], _ b: [String]) -> Int {
         var n = 0
-        while n < a.count, n < b.count, key(a[n]) == key(b[n]) { n += 1 }
+        while n < a.count, n < b.count {
+            if key(a[n]) == key(b[n]) { n += 1; continue }
+            guard n + 2 < a.count, n + 2 < b.count,
+                  key(a[n + 1]) == key(b[n + 1]), key(a[n + 2]) == key(b[n + 2]) else { break }
+            n += 1
+        }
         return n
     }
 
@@ -227,6 +234,21 @@ public enum Silence {
         let b = min(levels.count, Int(((end + 0.3) * perSecond).rounded(.up)))
         guard a < b else { return true }
         return levels[a..<b].contains { $0 >= threshold }
+    }
+
+    /// How many of `words` come before the first hole: a stretch of loud audio of more than 0.2 s
+    /// between two words (or before the first, from `from`) that the engine put no word in. A
+    /// pass with a hole missed speech; what follows it waits for a pass that hears it. Times are
+    /// seconds from the start of the frames.
+    public static func beforeHole(_ words: [TimedWord], from: Double, levels: [Float], threshold: Float) -> Int {
+        var start = from
+        for (i, w) in words.enumerated() {
+            if w.start - start > 0.5, loudSeconds(levels, from: start + 0.1, to: w.start - 0.1, threshold: threshold) > 0.2 {
+                return i
+            }
+            start = w.end
+        }
+        return words.count
     }
 
     /// Seconds of loud frames between `from` and `to` (seconds from the start of the frames).

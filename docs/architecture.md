@@ -27,25 +27,54 @@ Utter is one Swift package with three products that share a core library.
 ## A dictation, end to end
 
 1. `HotkeyMonitor` sees the key go down and `AudioCapture` (already warm) starts buffering.
-2. Key up (or the second tap): the samples become an `AudioBuffer16k`.
-3. `DictationPipeline` builds `PromptHints` from the dictionary (`PromptBuilder`), asks the active
-   `STTEngine` for text, runs the `Corrector`, and optionally `LLMCleanup`.
-4. The `Transcript` is written to Postgres (`TranscriptStore`), or appended to the spool when the
-   database is down, **before** `TextInserter` pastes it at the cursor.
-5. The spool drains into Postgres on reconnect; `Retention` prunes by age and size.
+2. With `live.enabled` (the default), `DictationPipeline.live` makes a `LiveTranscriber` over the
+   growing capture buffer, with the active engine, the dictionary hints and the `Corrector`.
+3. Every `live.intervalMs` with at least 150 ms of new audio, one pass transcribes the uncommitted
+   audio. Words two passes in a row agree on are committed (LocalAgreement-2), corrected and handed
+   to `LiveTyper`, which types them into the focused app as keystrokes; the pill shows the rest.
+4. Key-up: one last pass over the tail (none when the last pass already heard a pause and nothing
+   was said since), the rest is typed with a trailing space, then the `Transcript` is written to
+   Postgres (`TranscriptStore`), or the spool when the database is down, off the typing path.
+5. With live dictation off, the samples become an `AudioBuffer16k` at key-up and
+   `DictationPipeline.process` runs engine, corrector and optional `LLMCleanup`, keeps the
+   transcript, and `TextInserter` pastes it.
+6. The spool drains into Postgres on reconnect; `Retention` prunes by age and size.
 
-## Engines
+## Live dictation
 
-`EngineRegistry` builds the engine named by `engine.active` and keeps it loaded. `phonon`
-(the default) is Phonon-2 on the Neural Engine through phonon-coreml: about 10 ms for a few
-seconds of speech, with word timings (`TimedSTTEngine`), and no decode-time vocabulary. Its
-encoder has 5, 10 and 15 s functions; longer audio is cut into windows at pauses. The first load
-of each function in a program compiles it for the Neural Engine (about a minute each; under a
-second afterwards), so the app loads the 5 s function first and the others after it. Until Phonon
-is ready, each clip goes to whichever is able first: Phonon, once a loaded function holds the
-clip, or `parakeet`, when that model is installed and loaded (Parakeet compiles on the Neural
-Engine too on a first launch). The transcript records the engine that ran, and the status reads
-`compiling 2/3, using parakeet`.
+`LiveTranscriber` (UtterCore, no AppKit) is engine-agnostic. Committed text is final: it is typed
+at once and never retracted.
+
+- **Passes.** One at a time; a slow engine just runs them back to back. Each pass covers the
+  audio after the *cut* (the end of the last committed word) plus up to 3 s of committed audio as
+  context, starting in a pause (an engine started mid-word invents words), so a pass stays a few
+  seconds long however long the dictation.
+- **Committing.** The words after the cut are found by aligning the pass's letters with the
+  committed tail (timings drift between passes; letters also match a word heard joined or split).
+  Words in quiet audio are dropped (models invent words in silence), the last 0.5 s waits for the
+  next pass, and the last word waits unless the audio ends in a pause. A pass that skipped speech
+  right after the cut commits nothing, and an empty decode of audio with speech is no news.
+- **Dictionary.** The corrector runs on the joined uncommitted words. A piece is committed only
+  where correcting it alone gives the same words as correcting it with what follows, and never
+  ends on "slash"/"forward" or on the start of a dictionary term, so slash commands and aliases
+  heard across passes are still fixed.
+- **Engines.** `TimedSTTEngine` engines (phonon, parakeet) give word timings, which place the cut.
+  Parakeet drops its decoder's babble on cut-off audio (words whose first piece scored under 5%,
+  except dictionary terms). Engines without timings (whisper, openai) transcribe from the cut;
+  past 10 s they cut at the last pause by energy and commit everything before it.
+- **Key-up.** If the last pass ended in a pause and the audio since is quiet, its words are
+  final with no engine call; otherwise one pass over the tail. `LiveTyper` (UtterApp) types pieces
+  with `CGEventKeyboardSetUnicodeString` (at most 20 UTF-16 units per event, never splitting a
+  character), keeps spacing and sentence capitalization across pieces, never types while secure
+  input is on, and on Esc deletes what it typed with backspaces only if the same app and field
+  still have focus.
+- **Warm engines.** The active engine loads at launch, after a config change that touches it, and
+  after `reload`; every few minutes of idle a silent pass keeps its model resident (macOS pages
+  out a model nobody touched for hours, and the next dictation then pays seconds to page it in).
+
+`Tests/UtterCoreTests/LiveHarnessTests.swift` runs a real engine over joined clips in real time
+(`UTTER_LIVE_MANIFEST`) and reports time to first word, commit cadence, key-up-to-text latency
+and WER against a one-shot pass.
 
 ## Files on disk
 

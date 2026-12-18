@@ -127,6 +127,8 @@ public actor LiveTranscriber {
     private var current: Task<Void, Never>?
     private var stopping = false
     private var cancelled = false
+    /// Passes in a row that heard nothing usable right after the cut (see `windowStart`).
+    private var stuck = 0
     /// Key-up was handled; a pass still running must not touch anything.
     private var finished = false
     /// The last pass, when it ended in a pause and missed nothing: where its audio ended and its
@@ -267,7 +269,11 @@ public actor LiveTranscriber {
         if texts.isEmpty, !previous.isEmpty {
             // Models sometimes decode a window with speech to nothing: no news, not silence. At
             // key-up the last pass's words stand in for it.
-            guard final else { settledPass = nil; return preview() }
+            guard final else {
+                settledPass = nil
+                stuck += 1
+                return preview()
+            }
             texts = previous
         }
 
@@ -276,16 +282,19 @@ public actor LiveTranscriber {
             let paused = Silence.quietTail(levels, seconds: settings.pause, threshold: loud)
             settledPass = Silence.quietTail(levels, seconds: Self.releaseQuiet, threshold: loud) ? (end, loud) : nil
             let settled = paused ? texts.count : min(texts.count - 1, words.prefix { $0.end <= endSec - settings.edge }.count)
-            k = settle(texts, min(LiveText.agreed(previous, texts), settled))
-            // Speech between the cut and the first new word means this pass missed words: wait
-            // for one that hears them, rather than commit past them.
-            if let first = words.first, first.start - cutSec > 0.3,
-               Silence.loudSeconds(levels, from: cutSec + 0.1 - base, to: first.start - 0.1 - base, threshold: loud) > 0.1 {
-                k = 0
-                settledPass = nil
-            }
+            // Speech the pass put no word in (after the cut or between words): it missed words.
+            // Nothing past the hole is committed; a later pass, starting nearer, hears them.
+            let relative = words.map { TimedWord(text: $0.text, start: $0.start - base, end: $0.end - base) }
+            let whole = Silence.beforeHole(relative, from: cutSec - base, levels: levels, threshold: loud)
+            if whole < words.count { settledPass = nil }
+            stuck = whole == 0 && !words.isEmpty ? stuck + 1 : 0
+            k = settle(texts, min(LiveText.agreed(previous, texts), settled, whole))
             let uncommitted = endSec - cutSec
-            if uncommitted > settings.maxWindow + 2 { k = texts.count } else if uncommitted > settings.maxWindow { k = max(k, texts.count - 1) }
+            if uncommitted > settings.maxWindow + 2 {
+                k = texts.count
+            } else if uncommitted > settings.maxWindow {
+                k = max(k, min(texts.count - 1, whole))
+            }
         }
         trace?(String(format: "pass %.2f-%.2f cut %.2f: ", base, endSec, cutSec)
                + r.words.map { String(format: "%@[%.2f-%.2f]", $0.text, $0.start + base, $0.end + base) }.joined(separator: " ")
@@ -293,7 +302,10 @@ public actor LiveTranscriber {
         if k > 0 {
             commit(Array(texts[..<k]), final: final)
             if k <= words.count { cut = max(cut, min(end, Int((words[k - 1].end * rate).rounded()))) }
-        } else if texts.isEmpty, !final, endSec - cutSec > 2 {
+        } else if texts.isEmpty, !final, endSec - cutSec > 2,
+                  Silence.loudSeconds(levels, from: cutSec - base, to: endSec - 2 - base, threshold: loud) == 0 {
+            // Nothing said for a while: keep only the last two seconds in play. A pass that heard
+            // nothing in audio with speech moves nothing.
             cut = max(cut, end - Int(2 * rate))
         }
         previous = Array(texts[k...])
@@ -304,6 +316,13 @@ public actor LiveTranscriber {
     /// 1.5 s before the cut. `span` starts at sample `from`.
     private func windowStart(_ span: [Float], from: Int) -> Int {
         guard cut > 0 else { return 0 }
+        // Passes that keep missing the speech after the cut get a different start: an engine
+        // can drop the first words of a window the same way every time.
+        switch stuck % 3 {
+        case 1: return max(from, cut - Int(1.5 * Double(Self.rate)))
+        case 2: return max(from, cut - Self.rate / 2)
+        default: break
+        }
         let latest = cut - Self.rate / 4
         if latest > from, let pause = Silence.lastPause(in: span[0..<(latest - from)], minimum: settings.startPause) {
             return from + pause

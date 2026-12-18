@@ -62,8 +62,32 @@ utter config set hotkey.key ctrl+opt+space   # or right_command, left_option, fn
 utter config set hotkey.mode hold            # hold, toggle or hybrid (the default)
 ```
 
-Text is pasted through the clipboard, which is restored afterwards. Nothing is recorded while a
-password field has focus.
+Nothing is recorded or typed while a password field has focus.
+
+### Live dictation
+
+Utter transcribes while you talk. Words are typed into the focused app as soon as they settle
+(usually half a second to a second behind you), and the pill shows what it has heard so far, so
+when you let go of the key only the last word or two are left: if you paused before letting go,
+they are typed at once; otherwise one short pass types them (well under 150 ms with Phonon or
+Parakeet). Typed words are keystrokes, so the clipboard is never touched. Esc while talking
+deletes what was typed, as long as the same field still has focus.
+
+A word is typed once two passes in a row agree on it, and it is never taken back. The dictionary
+fixes words before they are typed, including a slash command or a heard-as phrase that spans two
+passes. Each pass covers only the words not yet typed (plus a few seconds before them), so a
+two-minute dictation stays as quick as a short one. Live text is a little less accurate than one
+pass over the whole recording (about 5-6% of words wrong against 4-5% on our test clips with
+Parakeet); the full transcript is saved to history after it is typed.
+
+```sh
+utter config set live.typing false    # transcribe while you talk, paste everything at key-up
+utter config set live.enabled false   # one pass over the recording after key-up, as before
+utter config set live.preview false   # no text in the pill
+```
+
+With `live.typing` off, with LLM cleanup on, or when Utter may not post keystrokes, the text goes
+in at key-up through the clipboard, which is restored afterwards (`insert.method`).
 
 ## Engines
 
@@ -144,6 +168,13 @@ Restore with the `pg_restore` from the same PostgreSQL as the server: an older o
 Settings live in `~/.config/utter/config.json` (edit it by hand, from the Settings window, or with
 `utter config set`). The app reloads it on save. Unknown keys are rejected with a message that
 says which one. `utter config list` shows every key.
+
+| key | default | what it does |
+|---|---|---|
+| `live.enabled` | `true` | Transcribe while recording. |
+| `live.typing` | `true` | Type settled words into the focused app as you talk. |
+| `live.preview` | `true` | Show the words so far in the recording pill. |
+| `live.intervalMs` | `250` | How often to re-transcribe while recording (50-5000). |
 
 ## CLI and MCP
 

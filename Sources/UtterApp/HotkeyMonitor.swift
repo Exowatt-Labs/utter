@@ -254,6 +254,8 @@ private func hotkeyTapCallback(
         DispatchQueue.main.async { MainActor.assumeIsolated { monitor.reenable() } }
         return Unmanaged.passUnretained(event)
     }
+    // Live dictation's own keystrokes are not the user pressing another key.
+    if event.getIntegerValueField(.eventSourceUserData) == LiveTyper.marker { return Unmanaged.passUnretained(event) }
     let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
     let flags = event.flags.rawValue
     DispatchQueue.main.async {

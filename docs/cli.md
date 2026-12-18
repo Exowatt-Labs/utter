@@ -68,7 +68,9 @@ Parakeet vocabulary, the OpenAI `prompt` field), then the corrector rewrites wha
 ### Config
 
 `~/.config/utter/config.json` (or `$UTTER_HOME/config/config.json`). Keys are dotted:
-`hotkey.key`, `hotkey.mode`, `engine.active`, `engine.whisper.model`, `history.retentionDays`, ...
+`hotkey.key`, `hotkey.mode`, `engine.active`, `engine.whisper.model`, `history.retentionDays`,
+`live.enabled`, `live.typing`, `live.preview`, `live.intervalMs`, ... Live dictation
+(`live.*`, all on by default, 250 ms between passes) is described in the README.
 
 | command | what it does |
 |---|---|
