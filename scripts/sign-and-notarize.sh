@@ -38,8 +38,9 @@ rm -f "$zip"
   $dry
 
 codesign --verify --deep --strict --verbose=2 "$app"
-codesign -d --entitlements - --xml "$app" 2>/dev/null | grep -q com.apple.security.device.audio-input \
-  || die "the signed app lost the audio-input entitlement"
+# Captured first: under pipefail, `codesign | grep -q` can fail on EPIPE when grep stops early.
+entitlements=$(codesign -d --entitlements - --xml "$app" 2>/dev/null)
+[[ $entitlements == *com.apple.security.device.audio-input* ]] || die "the signed app lost the audio-input entitlement"
 if [ -n "$dry" ]; then
   echo "sign-and-notarize: DRY RUN: $zip is NOT notarized, never ship it"
   exit 0
