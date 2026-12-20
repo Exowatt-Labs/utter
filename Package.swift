@@ -18,6 +18,13 @@ let whisperDefines: [(String, String?)] = [
 // -O3 in debug builds too (decoding at -O0 is far too slow to use); ggml's Objective-C does manual
 // retain/release, so no ARC; -w because upstream warnings are not ours to fix.
 let whisperFlags = ["-O3", "-fno-objc-arc", "-w"]
+// Built up in steps: one long `+` chain inside Package(...) times out the manifest type-checker.
+let whisperHeaders: [CSetting] = whisperHeaderPaths.map { .headerSearchPath($0) }
+let whisperDefs: [CSetting] = whisperDefines.map { .define($0.0, to: $0.1) }
+let whisperCSettings: [CSetting] = whisperHeaders + whisperDefs + [.unsafeFlags(whisperFlags)]
+let whisperCxxHeaders: [CXXSetting] = whisperHeaderPaths.map { .headerSearchPath($0) }
+let whisperCxxDefs: [CXXSetting] = whisperDefines.map { .define($0.0, to: $0.1) }
+let whisperCxxSettings: [CXXSetting] = whisperCxxHeaders + whisperCxxDefs + [.unsafeFlags(whisperFlags)]
 
 let package = Package(
     name: "Utter",
@@ -40,10 +47,8 @@ let package = Package(
         .target(
             name: "CWhisper",
             exclude: ["LICENSE", "README.md", "vendor.py"],
-            cSettings: whisperHeaderPaths.map { .headerSearchPath($0) }
-                + whisperDefines.map { .define($0.0, to: $0.1) } + [.unsafeFlags(whisperFlags)],
-            cxxSettings: whisperHeaderPaths.map { .headerSearchPath($0) }
-                + whisperDefines.map { .define($0.0, to: $0.1) } + [.unsafeFlags(whisperFlags + ["-std=c++17"])],
+            cSettings: whisperCSettings,
+            cxxSettings: whisperCxxSettings,
             linkerSettings: [
                 .linkedFramework("Accelerate"), .linkedFramework("Metal"), .linkedFramework("MetalKit"),
                 .linkedFramework("Foundation"),
@@ -84,5 +89,6 @@ let package = Package(
             dependencies: ["utter", "UtterCore"],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
-    ]
+    ],
+    cxxLanguageStandard: .cxx17
 )

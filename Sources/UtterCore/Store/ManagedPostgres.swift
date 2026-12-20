@@ -56,8 +56,9 @@ public enum ManagedPostgres {
         }
         try Paths.ensureDirectory(root)
         if !isInitialized { try await initialize(bin: bin) }
+        // A Finder/`open` launch has no LANG; postmaster then dies with "became multithreaded during startup".
         let r = try await Database.run(bin + "/pg_ctl", ["-D", dataDir.path, "-l", logFile.path, "-w", "-t", "30", "start"],
-                                       timeout: 45)
+                                       environment: ["LC_ALL": "C"], timeout: 45)
         if r.status != 0 {
             // A server another process just started is as good as ours.
             let probe = try await Database.run(bin + "/pg_ctl", ["-D", dataDir.path, "status"], timeout: 10)
